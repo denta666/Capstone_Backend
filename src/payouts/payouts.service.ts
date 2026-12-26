@@ -50,10 +50,16 @@ export class PayoutsService {
     const cutoff = Date.now() - holdDays * 86_400_000;
     const params = sellerId ? [sellerId] : [];
     const orders: { sellerId: string; shipping: number; doneAt: Date; gross: number }[] = await m.query(
-      `SELECT so.seller_id AS "sellerId", so.shipping AS shipping, so.updated_at AS "doneAt",
+      `SELECT so.seller_id AS "sellerId", so.shipping AS shipping,
+              COALESCE(so.completed_at, so.updated_at) AS "doneAt",
               COALESCE(SUM(oi.price * oi.qty), 0)::int AS gross
-         FROM seller_orders so LEFT JOIN order_items oi ON oi.seller_order_id = so.id
-        WHERE so.status = 'selesai' AND so.seller_id IS NOT NULL ${sellerId ? 'AND so.seller_id = $1' : ''}
+         FROM seller_orders so
+         JOIN orders o ON o.id = so.order_id
+         LEFT JOIN order_items oi ON oi.seller_order_id = so.id
+        WHERE so.status = 'selesai'
+          AND so.seller_id IS NOT NULL
+          AND o.method <> 'cod'
+          ${sellerId ? 'AND so.seller_id = $1' : ''}
         GROUP BY so.id`,
       params,
     );

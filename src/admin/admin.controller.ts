@@ -32,4 +32,5 @@ export class AdminController {
 
   @Get('orders') orders(@Query() q: OrdersQuery) { return this.admin.orders(q); }
   @Get('feedback') feedback(@Query() q: PageQuery) { return this.admin.feedback(q); }
+  @Get('audit-logs') auditLogs(@Query() q: PageQuery) { return this.admin.auditLogs(q); }
 }

@@ -47,6 +47,7 @@ export class SellerOrder {
   @Column({ type: 'varchar' }) status!: SellerOrderStatus;
   /** Seluruh ongkir dibebankan ke bagian pertama; bagian lain 0. */
   @Column('int', { default: 0 }) shipping!: number;
+  @Column({ name: 'completed_at', type: 'timestamptz', nullable: true }) completedAt!: Date | null;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt!: Date;
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt!: Date;
   @OneToMany(() => OrderItem, (i) => i.sellerOrder) items!: OrderItem[];

@@ -34,5 +34,5 @@ export class ForgotPasswordDto { @Transform(lower) @IsEmail() email!: string }
 
 export class ResetPasswordDto {
   @IsString() token!: string;
-  @IsString() @MinLength(8) @MaxLength(72) newPassword!: string;
+  @IsString() @MinLength(8, { message: 'Kata sandi minimal 8 karakter' }) @MaxLength(72) newPassword!: string;
 }

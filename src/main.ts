@@ -31,17 +31,12 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
   app.useStaticAssets(join(process.cwd(), process.env.UPLOAD_DIR ?? 'uploads'), { prefix: '/uploads', index: false, maxAge: '7d' });
-  // Halaman admin (statis): http://<host>/admin
-  app.useStaticAssets(join(process.cwd(), 'public', 'admin'), {
-    prefix: '/admin',
-    index: 'index.html',
-    setHeaders: (res) => { res.setHeader('X-Robots-Tag', 'noindex'); res.setHeader('Cache-Control', 'no-cache'); },
-  });
-  // Landing page publik di "/" (public/index.html + landing.css/js). /admin dan /uploads didaftarkan lebih dulu.
+  // Panel admin kini terpisah sebagai aplikasi React di folder admin-web/.
+  // Landing page publik di "/" (public/index.html + landing.css/js). /uploads didaftarkan lebih dulu.
   app.useStaticAssets(join(process.cwd(), 'public'), { index: 'index.html', maxAge: '5m' });
   app.enableShutdownHooks();
 
-  const port = Number(process.env.PORT ?? 3000);
+  const port = Number(process.env.PORT ?? 3100);
   await app.listen(port, '0.0.0.0');
   log.log(`API berjalan di http://localhost:${port}/api/v1 (pembayaran: ${process.env.PAYMENT_PROVIDER ?? 'mock'})`);
 }

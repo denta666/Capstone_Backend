@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, FindOptionsWhere, ILike, In } from 'typeorm';
 import { OrderStatus, UserRole } from '../common/enums';
-import { Feedback, Order, Payment, Product, User } from '../entities';
+import { AdminAuditLog, Feedback, Order, Payment, Product, User } from '../entities';
 import { toOrderDto } from '../orders/order.mapper';
 import { toProductDto } from '../products/product.mapper';
 import { toUserDto } from '../users/user.mapper';
@@ -89,6 +89,26 @@ export class AdminService {
 
   async feedback(q: PageQuery) {
     const [rows, total] = await this.ds.getRepository(Feedback).findAndCount({ order: { createdAt: 'DESC' }, ...page(q) });
-    return { items: rows.map((f) => ({ id: f.id, email: f.email, rating: f.rating, category: f.category, message: f.message, createdAt: f.createdAt })), total };
+    return { items: rows.map((f) => ({ id: f.id, email: f.email, rating: f.rating, category: f.category, message: f.message, screenshotUrl: f.screenshotUrl, createdAt: f.createdAt })), total };
+  }
+
+  async auditLogs(q: PageQuery) {
+    const qb = this.ds.getRepository(AdminAuditLog).createQueryBuilder('a');
+    if (q.q) qb.where('(a.adminEmail ILIKE :s OR a.path ILIKE :s OR a.method ILIKE :s)', { s: like(q.q) });
+    const [rows, total] = await qb.orderBy('a.createdAt', 'DESC').take(page(q).take).skip(page(q).skip).getManyAndCount();
+    return {
+      items: rows.map((a) => ({
+        id: a.id,
+        adminId: a.adminId,
+        adminEmail: a.adminEmail,
+        method: a.method,
+        path: a.path,
+        statusCode: a.statusCode,
+        body: a.body,
+        ip: a.ip,
+        createdAt: a.createdAt,
+      })),
+      total,
+    };
   }
 }

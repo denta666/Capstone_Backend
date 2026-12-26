@@ -26,6 +26,16 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
     errors.push('PLAYSTORE_URL harus diawali https://play.google.com/');
   }
 
+  if (env.SMTP_HOST) {
+    const smtpPort = Number(env.SMTP_PORT ?? '587');
+    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+      errors.push('SMTP_PORT harus berupa angka 1-65535');
+    }
+    if (env.SMTP_USER && !env.SMTP_PASS) {
+      errors.push('SMTP_PASS wajib diisi jika SMTP_USER diisi');
+    }
+  }
+
   if (errors.length) throw new Error(`Konfigurasi .env tidak valid:\n - ${errors.join('\n - ')}`);
   return raw;
 }

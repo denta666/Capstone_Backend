@@ -30,9 +30,17 @@ services:
       PORT: 3000 # port di dalam container; port di host diatur lewat PORT di .env
       MODEL_API_URL: http://model-api:8000
     ports:
-      - "${PORT:-3000}:3000"
+      - "${PORT:-3100}:3000"
     volumes:
       - uploads:/app/uploads
+
+  admin-web: # panel admin React terpisah (http://localhost:5173)
+    build: ./admin-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${ADMIN_PORT:-5173}:80"
 
   model-api: # cek foto kompos (opsional; kalau dimatikan, app tetap jalan)
     build: ./model_api

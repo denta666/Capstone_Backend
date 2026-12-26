@@ -51,6 +51,7 @@ export class SellerOrdersService {
       }
       if (next === SellerOrderStatus.dibatalkan) await this.orders.restockInTx(m, [s.id]);
       s.status = next;
+      if (next === SellerOrderStatus.selesai) s.completedAt = new Date();
       await m.save(SellerOrder, s);
       await this.orders.recomputeInTx(m, order!);
     });

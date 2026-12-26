@@ -15,13 +15,13 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"   # unt
 # Untuk mencoba cepat: SEED_DEMO_DATA=true  (akun demo@ecohome.id / demo1234 dan mitra@ecohome.id / mitra1234)
 
 docker compose up -d --build
-curl http://localhost:3000/api/v1/health      # {"status":"ok"}
+curl http://localhost:3100/api/v1/health      # {"status":"ok"}
 ```
 
 Saat container start: migrasi database → seed (katalog produk contoh, admin, data demo bila diaktifkan) → API. Semua idempoten.
 Data Postgres ada di volume `pgdata`, gambar unggahan di volume `uploads`. Postgres hanya dibuka ke `127.0.0.1`.
 
-Dari **emulator Android**, alamat API adalah `http://10.0.2.2:3000/api/v1`; dari simulator iOS/web `http://localhost:3000/api/v1`.
+Dari **emulator Android**, alamat API adalah `http://10.0.2.2:3100/api/v1`; dari simulator iOS/web `http://localhost:3100/api/v1`.
 
 ## Jalankan lokal (tanpa container API)
 
@@ -37,7 +37,7 @@ Migrasi: `npm run migration:generate -- src/migrations/NamaPerubahan` setelah me
 
 ## Landing page (promosi aplikasi)
 
-Dibuka di **`http://localhost:3000/`** (disajikan NestJS dari folder `public/`). Berisi fitur aplikasi dan tombol unduh Google Play. Footer punya tautan **Masuk Admin** menuju `/admin`; setelah login tampilan berubah menjadi dasbor admin.
+Dibuka di **`http://localhost:3100/`** (disajikan NestJS dari folder `public/`). Berisi fitur aplikasi dan tombol unduh Google Play. Panel admin terpisah ada di folder [`admin-web/`](admin-web/).
 
 Selama aplikasi belum rilis, tombol tampil "Segera hadir di Google Play". Setelah ada di Play Store, isi di `.env`:
 
@@ -47,20 +47,33 @@ PLAYSTORE_URL=https://play.google.com/store/apps/details?id=com.contoh.ecohome
 
 lalu `docker compose up -d` (recreate api). Nilai harus diawali `https://play.google.com/`, jika tidak server menolak start. Endpoint pendukung: `GET /api/v1/public/config` → `{ "playStoreUrl": ... }`.
 
-## Halaman admin (web)
+## Halaman admin (React terpisah — `admin-web/`)
 
-Dibuka di **`http://localhost:3000/admin`** (disajikan langsung oleh NestJS, tanpa build terpisah). Login dengan akun admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` di `.env`).
+Panel admin sudah **dipisahkan dari NestJS** sebagai aplikasi React + Vite + TypeScript di folder [`admin-web/`](admin-web/).
+
+**Lewat Docker Compose:** otomatis berjalan di **`http://localhost:5173`** (Nginx mem-proxy `/api` dan `/uploads` ke container `api`).
+
+**Lewat mode dev lokal:**
+```bash
+cd admin-web
+npm install
+npm run dev      # http://localhost:5173 (proxy /api -> http://localhost:3100)
+```
+
+Login dengan akun admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` di `.env`).
 
 | Tab | Fungsi |
 |---|---|
 | Ringkasan | jumlah pengguna/produk/pesanan, omzet, grafik 7 hari, daftar pesanan yang **perlu refund manual** |
 | Pengajuan penjual | setujui / tolak (dengan alasan), filter status, badge jumlah yang menunggu |
 | Pengguna | cari nama/email, filter peran |
-| Produk | cari, filter (tayang / nonaktif / stok habis), **moderasi**: nonaktifkan atau aktifkan produk |
+| Produk | cari, filter (tayang / nonaktif / stok habis), **moderasi**: nonaktifkan, aktifkan, atau hapus produk |
 | Pesanan | filter status, rincian barang, status pembayaran |
-| Feedback | feedback dari pengguna |
+| Pencairan | daftar saldo penjual (khusus non-COD yang sudah lewat masa tahan), catat transfer manual, riwayat |
+| Feedback | feedback dari pengguna beserta tautan foto lampiran |
+| Audit Log | jejak permanen aksi ubah data admin dari tabel `admin_audit_logs` |
 
-Keamanan: semua endpoint `/api/v1/admin/*` dicek peran `admin` di server (bukan hanya disembunyikan di UI); admin tidak bisa dibuat lewat pendaftaran, hanya lewat seed. Halaman berjalan dengan CSP ketat (tanpa script inline) dan semua teks dari server dirender sebagai teks, bukan HTML (diuji dengan payload XSS pada nama toko). Token disimpan di `sessionStorage` (hilang saat tab ditutup). Di server sungguhan pasang HTTPS dan sebaiknya batasi akses `/admin` (IP/VPN) di reverse proxy.
+Keamanan: semua endpoint `/api/v1/admin/*` dicek peran `admin` di server (bukan hanya disembunyikan di UI); admin tidak bisa dibuat lewat pendaftaran, hanya lewat seed. Token disimpan di `sessionStorage` (hilang saat tab ditutup). Di server sungguhan pasang HTTPS dan batasi akses panel admin (IP/VPN) di reverse proxy.
 
 Sesudah mengubah kode: `docker compose up -d --build`.
 
@@ -157,7 +170,7 @@ Error berbentuk `{ "statusCode": 409, "message": "Stok Kompos tidak cukup (tersi
 
 ```bash
 # API berjalan, di-seed dengan SEED_DEMO_DATA=true dan ADMIN_*; opsional instance kedua PAYMENT_PROVIDER=midtrans untuk tes webhook
-BASE=http://localhost:3000/api/v1 \
+BASE=http://localhost:3100/api/v1 \
 DB_URL=postgres://ecohome:PASSWORD@localhost:5432/ecohome \
 ADMIN_EMAIL=admin@ecohome.id ADMIN_PASSWORD=... \
 BASE_MIDTRANS=http://localhost:3001/api/v1 MIDTRANS_SERVER_KEY=... \

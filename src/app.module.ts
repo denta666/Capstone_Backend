@@ -9,6 +9,7 @@ import { buildDbOptions } from './config/database.config';
 import { validateEnv } from './config/env';
 import { FeedbackModule } from './feedback/feedback';
 import { LearningModule } from './learning/learning';
+import { MailModule } from './mail/mail.module';
 import { OrdersModule } from './orders/orders.module';
 import { PaymentsModule } from './payments/payments.module';
 import { ProductionLogModule } from './production-log/production-log';
@@ -27,7 +28,7 @@ import { PayoutsModule } from './payouts/payouts.module';
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: () => ({ ...buildDbOptions(process.env), autoLoadEntities: true }) }),
-    AuthModule, AdminModule, ApplicationsModule, ProductsModule, SellerModule, OrdersModule, PaymentsModule,
+    AuthModule, MailModule, AdminModule, ApplicationsModule, ProductsModule, SellerModule, OrdersModule, PaymentsModule,
     ReviewsModule, ProductionLogModule, FeedbackModule, LearningModule, UploadsModule, PhotoCheckModule, PayoutsModule,
   ],
   controllers: [HealthController, PublicController],

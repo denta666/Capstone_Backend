@@ -8,6 +8,7 @@ import { MoreThan, Repository } from 'typeorm';
 import { JwtPayload } from '../common/auth.types';
 import { UserRole } from '../common/enums';
 import { User } from '../entities';
+import { MailService } from '../mail/mail.service';
 import { toUserDto } from '../users/user.mapper';
 import { RegisterDto, UpdateProfileDto } from './dto';
 
@@ -23,6 +24,7 @@ export class AuthService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly mail: MailService,
   ) {}
 
   private async issueTokens(user: User) {
@@ -87,8 +89,8 @@ export class AuthService {
 
   /**
    * Selalu mengembalikan respons yang sama (tidak membocorkan email terdaftar).
-   * Belum ada layanan email: token dicetak ke log server. Ganti dengan pengiriman
-   * email (SMTP/Resend/dll.) sebelum production.
+   * Mengirim email tautan reset via SMTP (lihat src/mail/mail.service.ts).
+   * Saat SMTP_HOST belum diisi di mode dev, tautan dicetak ke log server.
    */
   async forgotPassword(email: string) {
     const user = await this.users.findOne({ where: { email } });
@@ -97,7 +99,11 @@ export class AuthService {
       user.resetTokenHash = sha256(token);
       user.resetTokenExpires = new Date(Date.now() + 30 * 60 * 1000);
       await this.users.save(user);
-      this.log.warn(`[DEV] Token reset kata sandi untuk ${email}: ${token} (belum ada pengiriman email)`);
+      try {
+        await this.mail.sendPasswordReset(user.email, user.name, token);
+      } catch (err) {
+        this.log.error(`Gagal mengirim email reset kata sandi ke ${email}: ${(err as Error).message}`);
+      }
     }
     return { message: 'Jika email terdaftar, tautan untuk mengatur ulang kata sandi akan dikirim.' };
   }

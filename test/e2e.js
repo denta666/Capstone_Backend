@@ -239,8 +239,10 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   r = await call('PATCH', '/admin/products/p8/active', { token: adminTok, body: { isActive: true } }); ok(r.s === 200, 'diaktifkan lagi');
   r = await call('PATCH', '/admin/products/tidak-ada/active', { token: adminTok, body: { isActive: true } }); ok(r.s === 404, 'produk tak ada -> 404');
   r = await call('GET', '/admin/feedback', { token: adminTok }); ok(r.s === 200 && Array.isArray(r.j.items) && typeof r.j.total === 'number', 'daftar feedback');
-  const hp = await fetch(BASE.replace('/api/v1', '') + '/admin/'); const csp = hp.headers.get('content-security-policy') || '';
-  ok(hp.status === 200 && /script-src 'self'/.test(csp) && !/unsafe-inline'?[^;]*script/.test(csp.split(';').find((d) => d.trim().startsWith('script-src ')) || ''), 'halaman /admin tersaji dengan CSP ketat (tanpa script inline)');
+  await sleep(100);
+  r = await call('GET', '/admin/audit-logs', { token: adminTok });
+  ok(r.s === 200 && Array.isArray(r.j.items) && r.j.items.some((a) => a.path.includes('/admin/products/p8/active')), 'jejak audit admin tersimpan di DB');
+  r = await call('GET', '/admin/audit-logs', { token: buyer }); ok(r.s === 403, 'non-admin ditolak membaca audit log');
 
   section('Produk penjual & unggah gambar');
   r = await call('POST', '/seller/products', { token: buyer, body: { name: 'Kompos Budi', category: 'Kompos', price: 20000, unit: 'kg', stock: 10, location: 'Semarang', description: 'Kompos buatan sendiri' } });
@@ -272,8 +274,10 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   const pid = r.j.id;
   r = await call('PATCH', `/production-logs/${pid}`, { token: buyer, body: { ...prod, status: 'berjalan', yieldKg: null } }); ok(r.s === 200 && r.j.efficiency === null, 'ubah catatan');
   r = await call('GET', '/production-logs/summary', { token: buyer }); ok(r.j.berjalan === 1, 'ringkasan produksi');
-  r = await call('DELETE', `/production-logs/${pid}`, { token: other }); ok(r.s === 404, 'catatan orang lain tidak bisa dihapus');
-  r = await call('GET', '/production-logs', { token: other }); ok(r.j.length === 0, 'catatan terisolasi per pengguna');
+  r = await call('GET', '/production-logs', { token: other }); ok(r.s === 403, 'pembeli ditolak mengakses catatan produksi');
+  r = await call('DELETE', `/production-logs/${pid}`, { token: other }); ok(r.s === 403, 'pembeli ditolak menghapus catatan produksi');
+  r = await call('DELETE', `/production-logs/${pid}`, { token: seller }); ok(r.s === 404, 'catatan penjual lain tidak bisa dihapus');
+  r = await call('GET', '/production-logs', { token: seller }); ok(r.s === 200 && !r.j.some((x) => x.id === pid), 'catatan terisolasi per penjual');
   r = await call('POST', '/feedback', { body: { rating: 5, category: 'saran', message: 'Aplikasinya bagus' } }); ok(r.s === 201 && r.j.email === '', 'feedback tamu');
   r = await call('POST', '/feedback', { token: buyer, body: { rating: 4, category: 'masalah', message: 'Ada bug kecil' } }); ok(r.s === 201 && r.j.email === email, 'feedback login');
   r = await call('GET', '/feedback/mine', { token: buyer }); ok(r.j.length === 1, 'feedback saya');

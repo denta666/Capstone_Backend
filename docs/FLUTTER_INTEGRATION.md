@@ -16,8 +16,8 @@ dependencies:
 ```dart
 class ApiConfig {
   // Emulator Android: 10.0.2.2. Simulator iOS/web: localhost. Perangkat fisik: IP LAN / domain server.
-  static const base = String.fromEnvironment('API_BASE', defaultValue: 'http://10.0.2.2:3000/api/v1');
-  static const host = String.fromEnvironment('API_HOST', defaultValue: 'http://10.0.2.2:3000'); // untuk gambar /uploads
+  static const base = String.fromEnvironment('API_BASE', defaultValue: 'http://10.0.2.2:3100/api/v1');
+  static const host = String.fromEnvironment('API_HOST', defaultValue: 'http://10.0.2.2:3100'); // untuk gambar /uploads
 }
 ```
 Android rilis wajib HTTPS (cleartext HTTP hanya untuk debug). Untuk dev Android tambahkan `android:usesCleartextTraffic="true"` pada manifest *debug*.

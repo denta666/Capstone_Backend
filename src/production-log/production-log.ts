@@ -1,11 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
 import { IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Repository } from 'typeorm';
-import { CurrentUser } from '../common/decorators';
-import { ProductionStatus, ProductionType } from '../common/enums';
+import { CurrentUser, Roles } from '../common/decorators';
+import { ProductionStatus, ProductionType, UserRole } from '../common/enums';
 import { newId } from '../common/id';
+import { num } from '../config/env';
 import { ProductionRecord, User } from '../entities';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -54,6 +55,11 @@ export class ProductionLogService {
   }
 
   async create(u: User, dto: ProductionDto) {
+    const maxLogs = Math.max(1, num(process.env.MAX_PRODUCTION_LOGS, 200));
+    const count = await this.repo.count({ where: { userId: u.id } });
+    if (count >= maxLogs) {
+      throw new ConflictException(`Batas maksimal ${maxLogs} catatan produksi tercapai. Hapus catatan lama terlebih dahulu.`);
+    }
     const r = await this.repo.save(this.repo.create({ id: newId('r'), userId: u.id, ...this.fields(dto) }));
     return toDto(r);
   }
@@ -80,6 +86,7 @@ export class ProductionLogService {
   }
 }
 
+@Roles(UserRole.penjual)
 @Controller('production-logs')
 export class ProductionLogController {
   constructor(private readonly svc: ProductionLogService) {}

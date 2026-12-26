@@ -1,0 +1,187 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
+import { UserRole } from '../common/enums';
+import { SellerApplication, User } from '../entities';
+import { Payout, SellerBankAccount } from './payouts.entities';
+
+function envNumber(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+}
+
+export interface Balance {
+  /** Seluruh hak penjual dari pesanan Selesai (produk - komisi + ongkir). */
+  totalEarned: number;
+  /** Sudah lewat masa tahan, boleh dicairkan (belum dikurangi pencairan). */
+  availableEarned: number;
+  paidOut: number;
+  /** Yang bisa dicairkan sekarang. */
+  available: number;
+  /** Masih ditahan (masa komplain). */
+  pending: number;
+  /** Semua yang belum ditransfer, termasuk yang masih ditahan. */
+  outstanding: number;
+}
+
+const rupiah = (n: number) => 'Rp ' + n.toLocaleString('id-ID');
+
+/**
+ * Saldo penjual dihitung langsung dari pesanan berstatus `selesai` dikurangi pencairan,
+ * jadi tidak ada tabel saldo yang bisa tidak sinkron. Pengaturan lewat .env:
+ *   COMMISSION_PERCENT (bawaan 0), PAYOUT_HOLD_DAYS (bawaan 3), PAYOUT_MIN_AMOUNT (bawaan 50000).
+ */
+@Injectable()
+export class PayoutsService {
+  constructor(@InjectDataSource() private readonly ds: DataSource) {}
+
+  get config() {
+    return {
+      commissionPercent: envNumber('COMMISSION_PERCENT', 0, 0, 50),
+      holdDays: envNumber('PAYOUT_HOLD_DAYS', 3, 0, 60),
+      minAmount: envNumber('PAYOUT_MIN_AMOUNT', 50000, 1, 100_000_000),
+    };
+  }
+
+  private async compute(m: EntityManager, sellerId?: string): Promise<Map<string, Balance>> {
+    const { commissionPercent, holdDays } = this.config;
+    const cutoff = Date.now() - holdDays * 86_400_000;
+    const params = sellerId ? [sellerId] : [];
+    const orders: { sellerId: string; shipping: number; doneAt: Date; gross: number }[] = await m.query(
+      `SELECT so.seller_id AS "sellerId", so.shipping AS shipping, so.updated_at AS "doneAt",
+              COALESCE(SUM(oi.price * oi.qty), 0)::int AS gross
+         FROM seller_orders so LEFT JOIN order_items oi ON oi.seller_order_id = so.id
+        WHERE so.status = 'selesai' AND so.seller_id IS NOT NULL ${sellerId ? 'AND so.seller_id = $1' : ''}
+        GROUP BY so.id`,
+      params,
+    );
+    const paid: { sellerId: string; paid: number }[] = await m.query(
+      `SELECT seller_id AS "sellerId", COALESCE(SUM(amount), 0)::int AS paid FROM payouts
+        ${sellerId ? 'WHERE seller_id = $1' : ''} GROUP BY seller_id`,
+      params,
+    );
+
+    const result = new Map<string, Balance>();
+    const get = (id: string) => {
+      let b = result.get(id);
+      if (!b) {
+        b = { totalEarned: 0, availableEarned: 0, paidOut: 0, available: 0, pending: 0, outstanding: 0 };
+        result.set(id, b);
+      }
+      return b;
+    };
+    for (const o of orders) {
+      const commission = Math.floor((o.gross * commissionPercent) / 100);
+      const net = o.gross - commission + o.shipping;
+      const b = get(o.sellerId);
+      b.totalEarned += net;
+      if (new Date(o.doneAt).getTime() <= cutoff) b.availableEarned += net;
+    }
+    for (const p of paid) get(p.sellerId).paidOut = p.paid;
+    for (const b of result.values()) {
+      b.available = Math.max(0, b.availableEarned - b.paidOut);
+      b.pending = Math.max(0, b.totalEarned - b.availableEarned);
+      b.outstanding = Math.max(0, b.totalEarned - b.paidOut);
+    }
+    return result;
+  }
+
+  async balanceOf(sellerId: string, m: EntityManager = this.ds.manager): Promise<Balance> {
+    return (await this.compute(m, sellerId)).get(sellerId)
+      ?? { totalEarned: 0, availableEarned: 0, paidOut: 0, available: 0, pending: 0, outstanding: 0 };
+  }
+
+  // ---------------------------- penjual ----------------------------
+
+  getBank(userId: string) {
+    return this.ds.getRepository(SellerBankAccount).findOne({ where: { userId } });
+  }
+
+  async saveBank(userId: string, d: { bankName: string; accountNumber: string; accountName: string }) {
+    await this.ds.getRepository(SellerBankAccount).save({ userId, ...d, updatedAt: new Date() });
+    return this.getBank(userId);
+  }
+
+  async summary(sellerId: string) {
+    const b = await this.balanceOf(sellerId);
+    const cfg = this.config;
+    const bank = await this.getBank(sellerId);
+    return { ...b, ...cfg, hasBank: !!bank };
+  }
+
+  async history(sellerId: string) {
+    return this.ds.query(
+      `SELECT id, amount, bank_name AS "bankName", account_number AS "accountNumber", reference, note, created_at AS "createdAt"
+         FROM payouts WHERE seller_id = $1 ORDER BY created_at DESC LIMIT 50`,
+      [sellerId],
+    );
+  }
+
+  // ------------------------------ admin ------------------------------
+
+  /** Penjual yang punya saldo untuk dicairkan atau masih ditahan, terbesar dulu. */
+  async due() {
+    const balances = await this.compute(this.ds.manager);
+    const ids = [...balances.entries()].filter(([, b]) => b.outstanding > 0).map(([id]) => id);
+    if (ids.length === 0) return { config: this.config, items: [] };
+    const users = await this.ds.getRepository(User).find({ where: { id: In(ids) } });
+    const apps = await this.ds.getRepository(SellerApplication).find({ where: { userId: In(ids) } });
+    const banks = await this.ds.getRepository(SellerBankAccount).find({ where: { userId: In(ids) } });
+    const items = users.map((u) => {
+      const b = balances.get(u.id)!;
+      const bank = banks.find((x) => x.userId === u.id);
+      return {
+        sellerId: u.id,
+        name: u.name,
+        email: u.email,
+        storeName: apps.find((a) => a.userId === u.id)?.storeName ?? u.name,
+        ...b,
+        bank: bank ? { bankName: bank.bankName, accountNumber: bank.accountNumber, accountName: bank.accountName } : null,
+      };
+    });
+    items.sort((a, b) => b.available - a.available);
+    return { config: this.config, items };
+  }
+
+  allHistory() {
+    return this.ds.query(
+      `SELECT p.id, p.amount, p.bank_name AS "bankName", p.account_number AS "accountNumber", p.account_name AS "accountName",
+              p.reference, p.note, p.paid_by AS "paidBy", p.created_at AS "createdAt",
+              u.name AS "sellerName", u.email AS "sellerEmail"
+         FROM payouts p JOIN users u ON u.id = p.seller_id
+        ORDER BY p.created_at DESC LIMIT 200`,
+    );
+  }
+
+  /** Mencatat transfer yang SUDAH dilakukan admin. Dikunci per penjual supaya tidak tercatat dua kali. */
+  async createPayout(admin: User, dto: { sellerId: string; amount: number; reference?: string; note?: string }) {
+    return this.ds.transaction(async (m) => {
+      await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [dto.sellerId]);
+      const seller = await m.findOne(User, { where: { id: dto.sellerId } });
+      if (!seller || seller.role !== UserRole.penjual) throw new NotFoundException('Penjual tidak ditemukan');
+      const bank = await m.findOne(SellerBankAccount, { where: { userId: seller.id } });
+      if (!bank) throw new ConflictException('Penjual belum mengisi rekening bank');
+
+      const b = await this.balanceOf(seller.id, m);
+      const { minAmount } = this.config;
+      if (dto.amount > b.available) {
+        throw new ConflictException(`Melebihi saldo yang bisa dicairkan (${rupiah(b.available)})`);
+      }
+      if (dto.amount < minAmount && dto.amount !== b.available) {
+        throw new BadRequestException(`Minimal pencairan ${rupiah(minAmount)}, atau cairkan seluruh saldo (${rupiah(b.available)})`);
+      }
+      return m.save(Payout, {
+        sellerId: seller.id,
+        amount: dto.amount,
+        bankName: bank.bankName,
+        accountNumber: bank.accountNumber,
+        accountName: bank.accountName,
+        reference: dto.reference || null,
+        note: dto.note || null,
+        paidBy: admin.email,
+      });
+    });
+  }
+}

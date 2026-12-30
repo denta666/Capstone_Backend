@@ -121,6 +121,8 @@ export interface PayoutHistoryItem {
   reference: string | null;
   note: string | null;
   paidBy: string;
+  status: string;
+  provider: string;
   createdAt: string;
   sellerName: string;
   sellerEmail: string;

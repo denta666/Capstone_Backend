@@ -8,9 +8,11 @@ import { MockPaymentGateway } from './mock-payment.gateway';
 import { PaymentGateway } from './payment-gateway';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
+import { RefundsModule } from './refunds.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Order, Payment]), OrdersModule],
+  imports: [TypeOrmModule.forFeature([Order, Payment]), OrdersModule, RefundsModule, NotificationsModule],
   controllers: [PaymentsController],
   providers: [
     MockPaymentGateway,

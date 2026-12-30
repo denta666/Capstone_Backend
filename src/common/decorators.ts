@@ -15,3 +15,7 @@ export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES, roles);
 export const CurrentUser = createParamDecorator((_d: unknown, ctx: ExecutionContext) => {
   return ctx.switchToHttp().getRequest<AuthedRequest>().user;
 });
+
+export const CurrentSessionId = createParamDecorator((_d: unknown, ctx: ExecutionContext) => {
+  return ctx.switchToHttp().getRequest<AuthedRequest>().sessionId;
+});

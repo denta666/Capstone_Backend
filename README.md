@@ -1,27 +1,44 @@
 # EcoHome (Olahin) Backend
 
-Backend REST untuk aplikasi Flutter **EcoHome / Olahin**: **NestJS 11 + TypeORM + PostgreSQL 17**, dijalankan lewat Docker.
+Backend REST untuk aplikasi Flutter **EcoHome/Olahin**, dibangun dengan **NestJS 11, TypeORM, dan PostgreSQL 17** serta dijalankan lewat Docker Compose.
 
-Bentuk data dan nama enum sengaja **sama dengan model Flutter** (`Product`, `OrderRecord`, `SellerOrder`, `ProductionRecord`, …), jadi
-migrasi di sisi app tinggal mengganti isi controller dari "list di memori" menjadi panggilan HTTP.
-Panduan sisi Flutter: [`docs/FLUTTER_INTEGRATION.md`](docs/FLUTTER_INTEGRATION.md).
+Repository ini juga berisi:
+
+- Panel admin React/Vite di [`admin-web/`](admin-web/)
+- Layanan deteksi gambar kompos FastAPI/TensorFlow di [`model_api/`](model_api/)
+- Landing page statis di [`public/`](public/)
+- Panduan integrasi Flutter di [`docs/FLUTTER_INTEGRATION.md`](docs/FLUTTER_INTEGRATION.md)
+
+## Komponen layanan
+
+| Layanan | URL lokal | Fungsi |
+|---|---|---|
+| API | `http://localhost:3100/api/v1` | REST API, autentikasi, pesanan, pembayaran, upload, dan admin |
+| Panel admin | `http://localhost:5173` | Verifikasi penjual, moderasi, laporan, pencairan, dan audit |
+| Landing page | `http://localhost:3100/` | Promosi aplikasi dan tautan Google Play |
+| Model API | Internal Docker `http://model-api:8000` | Prediksi apakah foto merupakan kompos |
+| PostgreSQL | `127.0.0.1:5432` | Database utama |
 
 ## Jalankan (Docker)
 
 ```bash
 cp .env.example .env
-# Isi di .env: DB_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET (min. 32 karakter, berbeda), ADMIN_PASSWORD
-node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"   # untuk membuat secret
-# Untuk mencoba cepat: SEED_DEMO_DATA=true  (akun demo@ecohome.id / demo1234 dan mitra@ecohome.id / mitra1234)
+# Isi minimal: DB_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET, dan ADMIN_PASSWORD
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
 docker compose up -d --build
-curl http://localhost:3100/api/v1/health      # {"status":"ok"}
+curl http://localhost:3100/api/v1/health
 ```
 
 Saat container start: migrasi database → seed (katalog produk contoh, admin, data demo bila diaktifkan) → API. Semua idempoten.
 Data Postgres ada di volume `pgdata`, gambar unggahan di volume `uploads`. Postgres hanya dibuka ke `127.0.0.1`.
 
 Dari **emulator Android**, alamat API adalah `http://10.0.2.2:3100/api/v1`; dari simulator iOS/web `http://localhost:3100/api/v1`.
+
+Untuk mencoba cepat, set `SEED_DEMO_DATA=true` pada `.env`. Akun demo yang disediakan adalah:
+
+- Pembeli: `demo@ecohome.id` / `demo1234`
+- Penjual: `mitra@ecohome.id` / `mitra1234`
 
 ## Jalankan lokal (tanpa container API)
 
@@ -64,12 +81,12 @@ Login dengan akun admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` di `.env`).
 
 | Tab | Fungsi |
 |---|---|
-| Ringkasan | jumlah pengguna/produk/pesanan, omzet, grafik 7 hari, daftar pesanan yang **perlu refund manual** |
+| Ringkasan | jumlah pengguna/produk/pesanan, omzet, grafik 7 hari, daftar refund yang masih menunggu tindak lanjut |
 | Pengajuan penjual | setujui / tolak (dengan alasan), filter status, badge jumlah yang menunggu |
 | Pengguna | cari nama/email, filter peran |
 | Produk | cari, filter (tayang / nonaktif / stok habis), **moderasi**: nonaktifkan, aktifkan, atau hapus produk |
 | Pesanan | filter status, rincian barang, status pembayaran |
-| Pencairan | daftar saldo penjual (khusus non-COD yang sudah lewat masa tahan), catat transfer manual, riwayat |
+| Pencairan | daftar saldo penjual, pencairan manual atau Midtrans Iris, serta riwayat metode pencairan |
 | Feedback | feedback dari pengguna beserta tautan foto lampiran |
 | Audit Log | jejak permanen aksi ubah data admin dari tabel `admin_audit_logs` |
 
@@ -91,7 +108,7 @@ Sesudah mengubah kode: `docker compose up -d --build`.
 | `FeedbackController` | `feedback/` (tamu boleh) |
 | `LearningProgress` | `learning/` (centang per pengguna; **konten** panduan tetap di app karena memuat `IconData`) |
 | `PaymentService` (abstrak) | `payments/payment-gateway.ts` → `MockPaymentGateway` / `MidtransPaymentGateway`, dipilih `PAYMENT_PROVIDER` |
-| `demoDecideApplication` | halaman `/admin` (atau `PATCH /admin/seller-applications/:id/decision`), peran `admin` |
+| `demoDecideApplication` | panel admin React `http://localhost:5173` (atau `PATCH /admin/seller-applications/:id/decision`), peran `admin` |
 | `EcoBotEngine` | **tidak dipindah**: masih pencocokan kata kunci di app (lihat "Belum tercakup") |
 
 ### Risiko pada diagram yang ditutup backend ini
@@ -127,19 +144,24 @@ Mode `mock`: `POST /orders/:id/payment/simulate {"result":"settlement|pending|de
 | | Endpoint |
 |---|---|
 | P | `POST /auth/register` · `POST /auth/login` · `POST /auth/refresh` · `POST /auth/forgot-password` · `POST /auth/reset-password` |
-| L | `GET/PATCH /auth/me` · `POST /auth/change-password` |
+| L | `GET/PATCH /auth/me` · `POST /auth/change-password` · `POST /auth/logout` |
+| L | `DELETE /account` |
 | P | `GET /products?q=&category=&sort=&limit=&offset=` · `GET /products/featured` · `GET /products/categories` · `GET /products/:id` · `GET /products/:id/reviews` · `GET /health` |
-| L | `POST /products/:id/reviews` · `POST /uploads/images` (multipart `file`) |
+| L | `POST /products/:id/reviews` · `POST /uploads/images` (multipart `file`) · `POST /photo-check` |
 | L | `POST /orders` · `GET /orders` · `GET /orders/:id` · `POST /orders/:id/cancel` · `POST /orders/:id/payment` · `POST /orders/:id/payment/sync` |
 | P | `POST /payments/midtrans/notification` (webhook, diverifikasi signature) |
 | L | `POST /seller-applications` · `GET /seller-applications/me` |
 | S | `GET/POST /seller/products` · `PATCH /seller/products/:id` · `PATCH …/:id/stock` · `PATCH …/:id/active` · `DELETE …/:id` |
 | S | `GET /seller/orders` · `GET /seller/orders/:id` · `PATCH /seller/orders/:id/status` · `GET /seller/report?days=7\|30\|0` |
+| S | `GET/PUT /seller/bank-account` · `GET /seller/balance` · `GET /seller/payouts` |
 | A | `GET /admin/seller-applications?status=` · `PATCH /admin/seller-applications/:id/decision` `{approve, note?}` |
-| A | `GET /admin/stats` · `GET /admin/users?q=&role=` · `GET /admin/products?q=&status=` · `PATCH /admin/products/:id/active` · `GET /admin/orders?status=` · `GET /admin/feedback` (semua dengan `limit`/`offset`) |
+| A | `GET /admin/stats` · `GET /admin/users?q=&role=` · `GET /admin/products?q=&status=` · `PATCH /admin/products/:id/active` · `GET /admin/orders?status=` · `GET /admin/feedback` · `GET /admin/audit-logs` |
+| A | `GET /admin/payouts/due` · `GET /admin/payouts` · `POST /admin/payouts` |
 | L | `GET/POST /production-logs` · `PATCH/DELETE /production-logs/:id` · `GET /production-logs/summary` |
 | L/P | `POST /feedback` (tamu boleh) · `GET /feedback/mine` |
 | L | `GET/PUT /learning-progress` |
+| P | `GET /guides` · `GET /guides/:id` |
+| L | `GET /notifications` · `POST /notifications/:id/read` · `POST /notifications/read-all` |
 
 Error berbentuk `{ "statusCode": 409, "message": "Stok Kompos tidak cukup (tersisa 3)" }` — `message` berbahasa Indonesia dan aman ditampilkan ke pengguna (untuk validasi, `message` berupa array).
 
@@ -154,19 +176,23 @@ Error berbentuk `{ "statusCode": 409, "message": "Stok Kompos tidak cukup (tersi
 
 ## Belum tercakup / perlu keputusanmu sebelum production
 
-- **Refund**: membatalkan pesanan yang sudah dibayar online (oleh penjual) mengembalikan stok tetapi **tidak** memanggil refund Midtrans. Pembayaran yang masuk setelah pesanan dibatalkan dicatat sebagai `PERLU REFUND` di log.
+- **Refund**: pembatalan pesanan yang sudah dibayar online mencoba refund otomatis saat provider Midtrans aktif. Jika gagal atau kredensial tidak tersedia, refund berstatus manual dan ditampilkan pada Ringkasan admin.
 - **Email**: lupa kata sandi hanya mencetak token ke log server. Sambungkan ke layanan email sebelum dipakai nyata.
 - **Pesanan untuk produk tanpa pemilik** (`owner_id` null) tidak punya penjual yang bisa memprosesnya. Di mode demo semua produk contoh dimiliki penjual demo.
-- **Refresh token** stateless (dicabut lewat `token_version`, bukan per-perangkat). **Logout** cukup menghapus token di app.
+- **Refresh token** dirotasi dan hash token aktif disimpan per sesi; penggunaan ulang token lama mencabut sesi tersebut. Logout mencabut sesi di server. Perubahan/reset kata sandi membatalkan semua sesi akun.
 - **Gambar** disimpan di disk/volume lokal. Untuk beberapa instance server, pindahkan ke object storage (S3/R2).
 - **EcoBot** (risiko #6) masih pencocokan kata kunci di app. Backend belum menyediakan AI; itu keputusan terpisah (butuh layanan LLM dan biaya).
-- **Konten panduan** (`GuideData`) tetap di app. Pindah ke server bila ingin dikelola tanpa rilis app.
-- Risiko #7–#9 di diagram (isi `seller.zip`, nama proyek yang tidak konsisten, tidak ada tes Flutter) ada di repo Flutter, bukan di backend.
-- Belum ada: kota/ongkir dari API kurir sungguhan (tarif contoh), notifikasi push, ubah peran pengguna dari panel admin, refund otomatis.
+- **Konten panduan** tersedia melalui `GET /guides` dan dimuat aplikasi secara dinamis; `GuideData` tetap dipakai sebagai fallback offline.
+- Struktur artefak lama seperti ZIP dan folder build sebaiknya tidak dipublikasikan sebagai source; source aktif berada pada folder [`../EcoHome`](../EcoHome) dan [`../ecohome-backend`](.)
+- Push eksternal dan ongkir kurir sungguhan masih menunggu penyedia serta kredensial:
+  - `PUSH_PROVIDER`/Firebase atau OneSignal belum dikonfigurasi.
+  - `COURIER_PROVIDER`/RajaOngkir atau Biteship belum dikonfigurasi.
+  - Saat ini notifikasi in-app dan tarif kurir internal tetap aktif sebagai fallback.
+- Belum ada ubah peran pengguna langsung dari panel admin.
 
 ## Tes
 
-`test/e2e.js` (132 pengecekan) memanggil API sungguhan dan Postgres sungguhan: auth, otorisasi per peran, checkout, stok paralel, pembayaran (mock + webhook bertanda tangan), siklus pesanan penjual, ulasan, unggah gambar, produksi, feedback, pencabutan token.
+`test/e2e.js` memanggil API sungguhan dan Postgres sungguhan: auth, refresh-token rotation/replay, logout, otorisasi per peran, panduan publik, checkout, stok paralel, pembayaran (mock + webhook bertanda tangan), siklus pesanan penjual, ulasan, unggah gambar, produksi, feedback, pencabutan token.
 
 ```bash
 # API berjalan, di-seed dengan SEED_DEMO_DATA=true dan ADMIN_*; opsional instance kedua PAYMENT_PROVIDER=midtrans untuk tes webhook

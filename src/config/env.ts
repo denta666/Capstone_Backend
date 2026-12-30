@@ -26,6 +26,10 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
     errors.push('PLAYSTORE_URL harus diawali https://play.google.com/');
   }
 
+  const payoutProvider = env.PAYOUT_PROVIDER ?? 'manual';
+  if (!['manual', 'midtrans'].includes(payoutProvider)) errors.push('PAYOUT_PROVIDER harus manual atau midtrans');
+  if (payoutProvider === 'midtrans' && !env.IRIS_API_KEY) errors.push('IRIS_API_KEY wajib diisi jika PAYOUT_PROVIDER=midtrans');
+
   if (env.SMTP_HOST) {
     const smtpPort = Number(env.SMTP_PORT ?? '587');
     if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {

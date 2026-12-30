@@ -102,7 +102,7 @@ Nama enum di JSON **sama dengan** `enum.name` Dart, jadi: `OrderStatus.values.by
 | Controller | Ganti dengan |
 |---|---|
 | `AuthController.login/register` | `POST /auth/login`, `/auth/register` → `ApiClient.saveTokens` → set `_current`. Fungsinya jadi `Future<String?>` (null = sukses, sama seperti sekarang). Hapus `_users` dan konstanta `demo*Password` dari kode |
-| `AuthController.logout` | `ApiClient.clear()` + `CartController.clear()` |
+| `AuthController.logout` | `POST /auth/logout` untuk mencabut sesi server, lalu hapus token lokal dan kosongkan keranjang |
 | `AuthController.updateProfile` | `PATCH /auth/me` |
 | `AuthController.submitSellerApplication` | `POST /seller-applications` (status: `GET /seller-applications/me`). Hapus `demoDecideApplication`; keputusan oleh admin lewat `PATCH /admin/seller-applications/:id/decision` |
 | `ProductRepository` | `GET /products`, `/products/featured`; penjual: `/seller/products…`. Tetap simpan cache `_items` dan panggil `load()` di `initState` layar |

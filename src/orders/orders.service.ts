@@ -11,8 +11,9 @@ import { num } from '../config/env';
 import { Order, OrderItem, Product, SellerOrder, User } from '../entities';
 import { CreateOrderDto } from './dto';
 import { toOrderDto } from './order.mapper';
+import { NotificationsService } from '../notifications/notifications.service';
 
-const ORDER_RELATIONS = { items: true, buyer: true } as const;
+const ORDER_RELATIONS = { items: true, buyer: true, sellerOrders: true } as const;
 
 @Injectable()
 export class OrdersService implements OnModuleInit, OnModuleDestroy {
@@ -23,6 +24,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     @InjectDataSource() private readonly ds: DataSource,
     @InjectRepository(Order) private readonly orders: Repository<Order>,
     private readonly config: ConfigService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ---------------------------------------------------------------- buat pesanan
@@ -93,7 +95,23 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       return order.id;
     });
 
-    return toOrderDto(await this.orders.findOneOrFail({ where: { id }, relations: ORDER_RELATIONS }));
+    const created = await this.orders.findOneOrFail({ where: { id }, relations: ORDER_RELATIONS });
+    await this.notifications.create({
+      userId: buyer.id,
+      type: 'order-created',
+      title: 'Pesanan dibuat',
+      body: `Pesanan ${id} berhasil dibuat.`,
+      link: '/orders',
+    });
+    const sellerIds = [...new Set(created.sellerOrders?.map((s) => s.sellerId).filter((x): x is string => !!x) ?? [])];
+    await this.notifications.createMany(sellerIds.map((sellerId) => ({
+      userId: sellerId,
+      type: 'order-new',
+      title: 'Pesanan baru',
+      body: `Pesanan ${id} masuk untuk diproses.`,
+      link: '/seller/orders',
+    })));
+    return toOrderDto(created);
   }
 
   // ---------------------------------------------------------------- baca

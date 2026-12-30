@@ -7,6 +7,8 @@ import { SellerOrder, User } from '../entities';
 import { toSellerOrderDto } from './order.mapper';
 import { OrdersService } from './orders.service';
 import { ConfigService } from '@nestjs/config';
+import { RefundService } from '../payments/refund.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const REL = { items: true, order: true, seller: true } as const;
 
@@ -24,6 +26,8 @@ export class SellerOrdersService {
     @InjectRepository(SellerOrder) private readonly repo: Repository<SellerOrder>,
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
+    private readonly refunds: RefundService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(seller: User) {
@@ -40,6 +44,7 @@ export class SellerOrdersService {
   }
 
   async updateStatus(seller: User, id: string, next: SellerOrderStatus) {
+    let refundRequested = false;
     await this.ds.transaction(async (m) => {
       const head = await m.findOne(SellerOrder, { where: { id } });
       if (!head || head.sellerId !== seller.id) throw new NotFoundException('Pesanan tidak ditemukan');
@@ -50,11 +55,37 @@ export class SellerOrdersService {
         throw new ConflictException(`Status tidak bisa diubah dari "${s.status}" ke "${next}"`);
       }
       if (next === SellerOrderStatus.dibatalkan) await this.orders.restockInTx(m, [s.id]);
+      if (next === SellerOrderStatus.dibatalkan && order?.method !== 'cod') refundRequested = true;
       s.status = next;
       if (next === SellerOrderStatus.selesai) s.completedAt = new Date();
       await m.save(SellerOrder, s);
       await this.orders.recomputeInTx(m, order!);
     });
+    if (refundRequested) {
+      const head = await this.repo.findOne({ where: { id }, relations: REL });
+      if (head?.order) {
+        const subtotal = (head.items ?? []).reduce((sum, item) => sum + item.price * item.qty, 0);
+        const refundAmount = subtotal + head.shipping;
+        await this.refunds.refundPaidOrder(head.orderId, refundAmount, 'Pesanan dibatalkan oleh penjual');
+      }
+    }
+    const head = await this.repo.findOne({ where: { id }, relations: REL });
+    if (head?.order?.buyerId) {
+      await this.notifications.create({
+        userId: head.order.buyerId,
+        type: 'order-status',
+        title: 'Status pesanan diperbarui',
+        body: `Pesanan ${head.orderId} sekarang berstatus ${next}.`,
+        link: '/orders',
+      });
+      await this.notifications.create({
+        userId: seller.id,
+        type: 'order-status',
+        title: 'Pesanan diperbarui',
+        body: `Pesanan ${head.orderId} sekarang berstatus ${next}.`,
+        link: '/seller/orders',
+      });
+    }
     return this.get(seller, id);
   }
 

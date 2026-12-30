@@ -30,11 +30,14 @@ export class AdminService {
               count(*)::int AS orders,
               COALESCE(sum(total) FILTER (WHERE status <> 'dibatalkan'), 0)::float8 AS gmv
          FROM orders WHERE created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1`);
-    // Dibatalkan padahal uangnya sudah masuk (settlement): perlu refund manual lewat dashboard Midtrans.
+    // Pesanan dibatalkan setelah dibayar: tampilkan hanya refund yang belum selesai.
     const needRefund = await q(
-      `SELECT o.id, o.total, o.recipient, o.created_at AS "createdAt"
+      `SELECT o.id, o.total, o.recipient, o.created_at AS "createdAt",
+              COALESCE(p.refund_status, 'manual') AS "refundStatus"
          FROM orders o JOIN payments p ON p.order_id = o.id
-        WHERE o.status = 'dibatalkan' AND p.status = 'settlement' ORDER BY o.created_at DESC LIMIT 50`);
+        WHERE o.status = 'dibatalkan' AND p.status = 'settlement'
+          AND COALESCE(p.refund_status, 'manual') NOT IN ('succeeded', 'refunded')
+        ORDER BY o.created_at DESC LIMIT 50`);
 
     const byRole = Object.fromEntries(users.map((u) => [u.role, u.n]));
     const byStatus = Object.fromEntries(orders.map((o) => [o.status, o.n]));

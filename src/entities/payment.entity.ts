@@ -15,6 +15,10 @@ export class Payment {
   @Column({ type: 'varchar', default: PaymentResult.pending }) status!: PaymentResult;
   @Column({ name: 'gross_amount', type: 'int' }) grossAmount!: number;
   @Column({ name: 'raw_notification', type: 'jsonb', nullable: true }) rawNotification!: unknown;
+  @Column({ name: 'refund_status', type: 'varchar', nullable: true }) refundStatus!: string | null;
+  @Column({ name: 'refund_amount', type: 'int', nullable: true }) refundAmount!: number | null;
+  @Column({ name: 'refund_raw', type: 'jsonb', nullable: true }) refundRaw!: unknown;
+  @Column({ name: 'refunded_at', type: 'timestamptz', nullable: true }) refundedAt!: Date | null;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt!: Date;
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt!: Date;
 }

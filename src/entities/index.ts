@@ -8,4 +8,6 @@ export * from './production-record.entity';
 export * from './feedback.entity';
 export * from './learning-progress.entity';
 export * from './admin-audit-log.entity';
+export * from './notification.entity';
+export * from './auth-session.entity';
 export * from '../payouts/payouts.entities';

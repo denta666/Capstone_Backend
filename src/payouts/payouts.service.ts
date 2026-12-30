@@ -1,9 +1,11 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { UserRole } from '../common/enums';
 import { SellerApplication, User } from '../entities';
 import { Payout, SellerBankAccount } from './payouts.entities';
+import { NotificationsService } from '../notifications/notifications.service';
 
 function envNumber(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -35,7 +37,13 @@ const rupiah = (n: number) => 'Rp ' + n.toLocaleString('id-ID');
  */
 @Injectable()
 export class PayoutsService {
-  constructor(@InjectDataSource() private readonly ds: DataSource) {}
+  private readonly log = new Logger(PayoutsService.name);
+
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly configService: ConfigService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   get config() {
     return {
@@ -154,7 +162,8 @@ export class PayoutsService {
   allHistory() {
     return this.ds.query(
       `SELECT p.id, p.amount, p.bank_name AS "bankName", p.account_number AS "accountNumber", p.account_name AS "accountName",
-              p.reference, p.note, p.paid_by AS "paidBy", p.created_at AS "createdAt",
+              p.reference, p.note, p.paid_by AS "paidBy", p.status, p.provider, p.raw,
+              p.created_at AS "createdAt",
               u.name AS "sellerName", u.email AS "sellerEmail"
          FROM payouts p JOIN users u ON u.id = p.seller_id
         ORDER BY p.created_at DESC LIMIT 200`,
@@ -178,7 +187,19 @@ export class PayoutsService {
       if (dto.amount < minAmount && dto.amount !== b.available) {
         throw new BadRequestException(`Minimal pencairan ${rupiah(minAmount)}, atau cairkan seluruh saldo (${rupiah(b.available)})`);
       }
-      return m.save(Payout, {
+      const payoutData: {
+        sellerId: string;
+        amount: number;
+        bankName: string;
+        accountNumber: string;
+        accountName: string;
+        reference: string | null;
+        note: string | null;
+        paidBy: string;
+        status: string;
+        provider: string;
+        raw: unknown;
+      } = {
         sellerId: seller.id,
         amount: dto.amount,
         bankName: bank.bankName,
@@ -187,7 +208,89 @@ export class PayoutsService {
         reference: dto.reference || null,
         note: dto.note || null,
         paidBy: admin.email,
+        status: 'manual',
+        provider: 'manual',
+        raw: null,
+      };
+
+      if (this.configService.get('PAYOUT_PROVIDER') === 'midtrans' && this.configService.get('IRIS_API_KEY')) {
+        const disbursement = await this.disburseViaIris(seller, bank, dto.amount, dto.note);
+        payoutData.status = disbursement.status;
+        payoutData.provider = 'midtrans-iris';
+        payoutData.raw = disbursement.raw;
+      }
+
+      const payout = await m.save(Payout, payoutData);
+      await this.notifications.create({
+        userId: seller.id,
+        type: 'payout',
+        title: 'Pencairan diproses',
+        body: payoutData.status === 'manual'
+          ? `Pencairan ${rupiah(dto.amount)} dicatat oleh admin.`
+          : `Pencairan ${rupiah(dto.amount)} dikirim melalui Midtrans Iris.`,
+        link: '/seller/balance',
       });
+      return payout;
     });
+  }
+
+  private async disburseViaIris(
+    seller: User,
+    bank: SellerBankAccount,
+    amount: number,
+    note?: string,
+  ): Promise<{ status: string; raw: unknown }> {
+    const bankCode = this.irisBankCode(bank.bankName);
+    if (!bankCode) throw new BadRequestException(`Bank "${bank.bankName}" belum didukung untuk pencairan otomatis`);
+
+    const key = this.configService.get<string>('IRIS_API_KEY')!.trim();
+    const prod = this.configService.get('MIDTRANS_IS_PRODUCTION') === 'true';
+    const base = prod ? 'https://app.midtrans.com/iris/api/v2.1' : 'https://app.sandbox.midtrans.com/iris/api/v2.1';
+    const payoutRef = `ecohome-${seller.id.slice(0, 8)}-${Date.now()}`;
+    try {
+      const res = await fetch(`${base}/payouts`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(20_000),
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}`,
+        },
+        body: JSON.stringify({
+          payouts: [{
+            payout_ref_id: payoutRef,
+            beneficiary_name: bank.accountName,
+            beneficiary_account: bank.accountNumber,
+            beneficiary_bank: bankCode,
+            beneficiary_email: seller.email,
+            amount,
+            notes: note?.trim() || 'Pencairan saldo EcoHome',
+          }],
+        }),
+      });
+      const raw = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(JSON.stringify(raw));
+      return { status: 'processing', raw };
+    } catch (err) {
+      this.log.error(`Pencairan Iris gagal untuk ${seller.email}: ${(err as Error).message}`);
+      throw new BadGatewayException('Pencairan otomatis gagal. Gunakan pencatatan pencairan manual.');
+    }
+  }
+
+  private irisBankCode(bankName: string): string | null {
+    const normalized = bankName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const map: Record<string, string> = {
+      bca: 'bca',
+      bni: 'bni',
+      bri: 'bri',
+      mandiri: 'mandiri',
+      permata: 'permata',
+      cimbniaga: 'cimb',
+      cimb: 'cimb',
+      danamon: 'danamon',
+      bsi: 'bsi',
+      btn: 'btn',
+    };
+    return map[normalized] ?? null;
   }
 }

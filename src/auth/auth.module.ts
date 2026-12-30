@@ -4,7 +4,7 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AdminAuditInterceptor } from '../common/admin-audit.interceptor';
-import { User } from '../entities';
+import { AuthSession, User } from '../entities';
 import { PayoutsModule } from '../payouts/payouts.module';
 import { AccountController } from './account.controller';
 import { AuthController } from './auth.controller';
@@ -14,7 +14,7 @@ import { AuthService } from './auth.service';
 @Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User]),
+    TypeOrmModule.forFeature([User, AuthSession]),
     PayoutsModule,
     JwtModule.registerAsync({
       inject: [ConfigService],

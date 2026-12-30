@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { CurrentUser, Public } from '../common/decorators';
+import { CurrentSessionId, CurrentUser, Public } from '../common/decorators';
 import { User } from '../entities';
 import { toUserDto } from '../users/user.mapper';
 import { AuthService } from './auth.service';
@@ -20,6 +20,11 @@ export class AuthController {
 
   @Public() @Throttle(strict) @HttpCode(200) @Post('refresh')
   refresh(@Body() dto: RefreshDto) { return this.auth.refresh(dto.refreshToken); }
+
+  @HttpCode(204) @Post('logout')
+  logout(@CurrentUser() user: User, @CurrentSessionId() sessionId: string) {
+    return this.auth.logout(user, sessionId);
+  }
 
   @Get('me')
   me(@CurrentUser() user: User) { return toUserDto(user); }

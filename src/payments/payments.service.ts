@@ -1,5 +1,4 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { OrderStatus, PaymentMethod, PaymentResult } from '../common/enums';
@@ -8,6 +7,8 @@ import { OrdersService } from '../orders/orders.service';
 import { toOrderDto } from '../orders/order.mapper';
 import { MidtransPaymentGateway, mapMidtransStatus, midtransSignature, safeEqualHex } from './midtrans-payment.gateway';
 import { PaymentGateway } from './payment-gateway';
+import { NotificationsService } from '../notifications/notifications.service';
+import { RefundService } from './refund.service';
 
 @Injectable()
 export class PaymentsService {
@@ -19,7 +20,8 @@ export class PaymentsService {
     @InjectRepository(Payment) private readonly payments: Repository<Payment>,
     private readonly gateway: PaymentGateway,
     private readonly ordersSvc: OrdersService,
-    private readonly config: ConfigService,
+    private readonly notifications: NotificationsService,
+    private readonly refunds: RefundService,
   ) {}
 
   /** Padanan PaymentSession di Flutter: { orderId, token, redirectUrl }. Idempoten selama pembayaran masih pending. */
@@ -53,11 +55,32 @@ export class PaymentsService {
 
       if (result === PaymentResult.settlement) {
         if (order.status === OrderStatus.dibatalkan) {
-          // Pesanan sudah dibatalkan (stok sudah dilepas) tetapi uang masuk: butuh penanganan manual/refund.
           this.log.error(`PERLU REFUND: ${orderId} dibayar setelah dibatalkan`);
+          await this.refunds.refundPaidOrder(orderId, order.total, 'Pembayaran masuk setelah pesanan dibatalkan');
           return { applied: false, reason: 'pesanan sudah dibatalkan' };
         }
-        return { applied: await this.ordersSvc.markPaidInTx(m, order) };
+        const applied = await this.ordersSvc.markPaidInTx(m, order);
+        if (applied) {
+          await this.notifications.create({
+            userId: order.buyerId,
+            type: 'payment-settlement',
+            title: 'Pembayaran berhasil',
+            body: `Pembayaran pesanan ${order.id} diterima.`,
+            link: '/orders',
+          });
+          const sellerIds = await m.query(
+            `SELECT DISTINCT seller_id AS "sellerId" FROM seller_orders WHERE order_id = $1 AND seller_id IS NOT NULL`,
+            [order.id],
+          );
+          await this.notifications.createMany(sellerIds.map((row: { sellerId: string }) => ({
+            userId: row.sellerId,
+            type: 'order-paid',
+            title: 'Pesanan siap diproses',
+            body: `Pembayaran pesanan ${order.id} telah diterima.`,
+            link: '/seller/orders',
+          })));
+        }
+        return { applied };
       }
       if (result === PaymentResult.denied || result === PaymentResult.cancelled || result === PaymentResult.expired) {
         if (order.status === OrderStatus.menungguPembayaran) {

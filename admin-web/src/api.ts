@@ -30,6 +30,8 @@ export const sessionStore = {
 };
 
 let onUnauthorized: ((msg?: string) => void) | null = null;
+const refreshRequests = new Map<string, Promise<AuthSession>>();
+
 export function setUnauthorizedHandler(fn: (msg?: string) => void) {
   onUnauthorized = fn;
 }
@@ -71,6 +73,44 @@ async function rawRequest<T>(
   return data as T;
 }
 
+async function refreshSession(session: AuthSession): Promise<AuthSession> {
+  const current = sessionStore.get();
+  if (!current || current.user.id !== session.user.id) {
+    throw new ApiError(401, 'Sesi berubah, silakan masuk lagi.');
+  }
+  if (current.refresh !== session.refresh) return current;
+
+  const active = refreshRequests.get(session.refresh);
+  if (active) return active;
+
+  const pending = rawRequest<{
+    accessToken: string;
+    refreshToken: string;
+  }>('POST', '/auth/refresh', { refreshToken: session.refresh }).then((tokens) => {
+    const latest = sessionStore.get();
+    if (!latest || latest.user.id !== session.user.id) {
+      throw new ApiError(401, 'Sesi berubah, silakan masuk lagi.');
+    }
+    if (latest.refresh !== session.refresh) return latest;
+    const next: AuthSession = {
+      ...latest,
+      access: tokens.accessToken,
+      refresh: tokens.refreshToken,
+    };
+    sessionStore.set(next);
+    return next;
+  });
+
+  refreshRequests.set(session.refresh, pending);
+  try {
+    return await pending;
+  } finally {
+    if (refreshRequests.get(session.refresh) === pending) {
+      refreshRequests.delete(session.refresh);
+    }
+  }
+}
+
 export async function loginAdmin(email: string, password: string): Promise<AuthSession> {
   const r = await rawRequest<{
     accessToken: string;
@@ -107,22 +147,30 @@ export async function api<T>(
     return await rawRequest<T>(method, path, body, session.access);
   } catch (err) {
     if (!(err instanceof ApiError) || err.status !== 401) throw err;
+
+    let refreshed: AuthSession;
     try {
-      const refreshed = await rawRequest<{
-        accessToken: string;
-        refreshToken: string;
-      }>('POST', '/auth/refresh', { refreshToken: session.refresh });
-      const next: AuthSession = {
-        ...session,
-        access: refreshed.accessToken,
-        refresh: refreshed.refreshToken,
-      };
-      sessionStore.set(next);
-      return await rawRequest<T>(method, path, body, next.access);
-    } catch {
-      sessionStore.clear();
-      onUnauthorized?.('Sesi berakhir, silakan masuk lagi.');
-      throw err;
+      refreshed = await refreshSession(session);
+    } catch (refreshError) {
+      if (sessionStore.get()?.refresh === session.refresh) {
+        sessionStore.clear();
+        onUnauthorized?.('Sesi berakhir, silakan masuk lagi.');
+      }
+      throw refreshError;
+    }
+
+    try {
+      return await rawRequest<T>(method, path, body, refreshed.access);
+    } catch (retryError) {
+      if (
+        retryError instanceof ApiError &&
+        retryError.status === 401 &&
+        sessionStore.get()?.refresh === refreshed.refresh
+      ) {
+        sessionStore.clear();
+        onUnauthorized?.('Sesi berakhir, silakan masuk lagi.');
+      }
+      throw retryError;
     }
   }
 }

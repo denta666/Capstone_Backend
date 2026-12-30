@@ -37,9 +37,16 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   let r = await call('POST', '/auth/register', { body: { name: 'Budi Tester', email, password: 'rahasia123', phone: '081234567890' } });
   ok(r.s === 201 && r.j.accessToken && r.j.refreshToken && r.j.user.role === 'pembeli', 'register -> pembeli + token');
   ok(!JSON.stringify(r.j).includes('passwordHash') && !JSON.stringify(r.j).includes('password_hash'), 'respons tidak membocorkan hash');
-  const buyer = r.j.accessToken, buyerRefresh = r.j.refreshToken;
+  const buyer = r.j.accessToken;
+  let buyerRefresh = r.j.refreshToken;
   r = await call('POST', '/auth/register', { body: { name: 'X', email, password: 'rahasia123' } });
   ok(r.s === 409 || r.s === 400, 'email duplikat ditolak');
+  const raceEmail = `race${Date.now()}@mail.com`;
+  const raceResults = await Promise.all([
+    call('POST', '/auth/register', { body: { name: 'Race A', email: raceEmail, password: 'rahasia123' } }),
+    call('POST', '/auth/register', { body: { name: 'Race B', email: raceEmail, password: 'rahasia123' } }),
+  ]);
+  ok(raceResults.filter((x) => x.s === 201).length === 1 && raceResults.some((x) => x.s === 409), 'registrasi paralel email sama hanya membuat satu akun');
   r = await call('POST', '/auth/register', { body: { name: 'Budi', email: 'a@b.co', password: 'pendek' } });
   ok(r.s === 400, 'kata sandi < 8 ditolak');
   r = await call('POST', '/auth/register', { body: { name: 'Budi', email: 'z@b.co', password: 'rahasia123', role: 'admin' } });
@@ -52,10 +59,33 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   ok(r.s === 200 && r.j.email === email, '/auth/me dengan token');
   r = await call('POST', '/auth/refresh', { body: { refreshToken: buyerRefresh } });
   ok(r.s === 200 && r.j.accessToken, 'refresh token menghasilkan access token baru');
+  buyerRefresh = r.j.refreshToken;
   r = await call('POST', '/auth/refresh', { body: { refreshToken: buyer } });
   ok(r.s === 401, 'access token tidak bisa dipakai sebagai refresh token');
+
+  const replaySession = (await call('POST', '/auth/login', { body: { email, password: 'rahasia123' } })).j;
+  const oldRefresh = replaySession.refreshToken;
+  r = await call('POST', '/auth/refresh', { body: { refreshToken: oldRefresh } });
+  ok(r.s === 200 && r.j.refreshToken !== oldRefresh, 'refresh merotasi refresh token');
+  const currentRefresh = r.j.refreshToken;
+  r = await call('POST', '/auth/refresh', { body: { refreshToken: oldRefresh } });
+  ok(r.s === 401, 'refresh token yang sudah dipakai ditolak sebagai replay');
+  r = await call('POST', '/auth/refresh', { body: { refreshToken: currentRefresh } });
+  ok(r.s === 401, 'replay mencabut sesi refresh terkait');
+
+  const logoutSession = (await call('POST', '/auth/login', { body: { email, password: 'rahasia123' } })).j;
+  r = await call('POST', '/auth/logout', { token: logoutSession.accessToken });
+  ok(r.s === 204, 'logout mencabut sesi di server');
+  r = await call('GET', '/auth/me', { token: logoutSession.accessToken });
+  ok(r.s === 401, 'access token tidak berlaku setelah logout');
+  r = await call('POST', '/auth/refresh', { body: { refreshToken: logoutSession.refreshToken } });
+  ok(r.s === 401, 'refresh token tidak berlaku setelah logout');
   r = await call('PATCH', '/auth/me', { token: buyer, body: { name: 'Budi Tester', phone: '081234567890', address: 'Jl. Baru 2' } });
   ok(r.s === 200 && r.j.address === 'Jl. Baru 2', 'update profil');
+
+  section('Panduan produksi');
+  r = await call('GET', '/guides');
+  ok(r.s === 200 && r.j.some((g) => g.id === 'compost' && g.steps.length >= 1), 'panduan publik tersedia dari backend');
 
   section('Produk (publik)');
   r = await call('GET', '/products');
@@ -208,6 +238,10 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   }
 
   section('Pengajuan penjual & admin');
+  r = await call('POST', '/seller-applications', { body: { storeName: 'Toko Tanpa Login' } });
+  ok(r.s === 401, 'pengajuan penjual wajib login');
+  r = await call('POST', '/seller-applications', { token: buyer, body: { storeName: 'Toko Invalid', productTypes: ['Produk terlarang'], source: 'Produksi sendiri', city: 'Kota Semarang', address: 'Jl. Mawar 1 Semarang', phone: '081234567890', description: 'Deskripsi produk yang cukup panjang.' } });
+  ok(r.s === 400, 'jenis produk pengajuan divalidasi');
   r = await call('POST', '/seller-applications', { token: buyer, body: { storeName: 'Toko Budi', productTypes: ['Kompos'], source: 'Produksi sendiri', city: 'Kota Semarang', address: 'Jl. Mawar 1 Semarang', phone: '081234567890', description: 'Kompos dari sisa dapur rumah tangga.' } });
   ok(r.s === 201 && r.j.status === 'menunggu', 'ajukan jadi penjual');
   r = await call('POST', '/seller-applications', { token: buyer, body: { storeName: 'Toko Budi', productTypes: ['Kompos'], source: 'Produksi sendiri', city: 'Kota Semarang', address: 'Jl. Mawar 1 Semarang', phone: '081234567890', description: 'Kompos dari sisa dapur rumah tangga.' } });
@@ -218,6 +252,8 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   r = await call('GET', '/admin/seller-applications?status=menunggu', { token: admin }); ok(r.s === 200 && r.j.some((a) => a.id === appId), 'admin melihat antrean');
   r = await call('PATCH', `/admin/seller-applications/${appId}/decision`, { token: admin, body: { approve: true } }); ok(r.s === 200 && r.j.status === 'disetujui', 'admin menyetujui');
   r = await call('GET', '/auth/me', { token: buyer }); ok(r.j.role === 'penjual', 'peran langsung menjadi penjual (tanpa login ulang)');
+  r = await call('POST', '/seller-applications', { token: buyer, body: { storeName: 'Toko Kedua', productTypes: ['Kompos'], source: 'Produksi sendiri', city: 'Kota Semarang', address: 'Jl. Mawar 1 Semarang', phone: '081234567890', description: 'Pengajuan ulang setelah disetujui.' } });
+  ok(r.s === 409, 'akun penjual tidak bisa mengajukan ulang');
 
   section('Endpoint admin');
   const adminTok = (await call('POST', '/auth/login', { body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).j.accessToken;

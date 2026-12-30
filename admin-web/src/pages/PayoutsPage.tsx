@@ -40,10 +40,10 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
     if (!it.bank) return toast('Penjual belum mengisi rekening bank.');
     if (!it.available) return toast('Belum ada saldo yang bisa dicairkan.');
     const r = await confirm({
-      title: `Tandai sudah ditransfer: ${it.storeName}`,
-      text: `Pastikan kamu SUDAH transfer ${formatRupiah(it.available)} ke ${it.bank.bankName} ${it.bank.accountNumber} a.n. ${it.bank.accountName}. Kolom di bawah: nomor referensi transfer (opsional).`,
-      inputPlaceholder: 'Nomor referensi transfer',
-      confirmLabel: 'Sudah ditransfer',
+      title: `Proses pencairan: ${it.storeName}`,
+      text: `Cairkan ${formatRupiah(it.available)} ke ${it.bank.bankName} ${it.bank.accountNumber} a.n. ${it.bank.accountName}. Kalau pencairan otomatis belum dikonfigurasi, konfirmasi ini mencatat transfer manual. Nomor referensi/bukti (opsional):`,
+      inputPlaceholder: 'Nomor referensi atau bukti transfer',
+      confirmLabel: 'Proses pencairan',
     });
     if (!r.ok) return;
     try {
@@ -52,7 +52,7 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
         amount: it.available,
         reference: r.value || undefined,
       });
-      toast('Pencairan dicatat.');
+      toast('Pencairan diproses/dicatat.');
       await load();
     } catch (err) {
       toast((err as Error).message);
@@ -72,8 +72,9 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
       <p className="mute">
         Komisi {c.commissionPercent}% · saldo cair {c.holdDays} hari setelah
         pesanan Selesai (khusus pembayaran online / non-COD) · minimum{' '}
-        {formatRupiah(c.minAmount)}. Transfer dilakukan manual lewat
-        bank/e-banking, lalu catat di sini.
+        {formatRupiah(c.minAmount)}. Pencairan otomatis memakai Midtrans Iris
+        saat PAYOUT_PROVIDER=midtrans; bila gagal atau belum dikonfigurasi,
+        pencairan tetap dicatat melalui alur manual.
       </p>
 
       {due.items.length ? (
@@ -111,7 +112,7 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
                         type="button"
                         onClick={() => markPaid(it)}
                       >
-                        Tandai sudah ditransfer
+                        Proses pencairan
                       </button>
                     )}
                   </td>
@@ -137,6 +138,7 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
                 <th>Rekening</th>
                 <th className="num">Jumlah</th>
                 <th>Referensi</th>
+                <th>Metode</th>
                 <th>Oleh</th>
               </tr>
             </thead>
@@ -153,6 +155,11 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
                   </td>
                   <td className="num">{formatRupiah(p.amount)}</td>
                   <td>{p.reference || '-'}</td>
+                  <td>
+                    {p.provider === 'midtrans-iris'
+                      ? `Iris · ${p.status === 'processing' ? 'diproses' : p.status}`
+                      : 'Manual'}
+                  </td>
                   <td>{p.paidBy || '-'}</td>
                 </tr>
               ))}

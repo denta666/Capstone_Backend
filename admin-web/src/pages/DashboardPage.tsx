@@ -132,8 +132,9 @@ export function DashboardPage({ onPendingChange }: DashboardPageProps) {
           </div>
         ) : (
           <div className="card mute small">
-            Tidak ada. (Pesanan yang dibatalkan setelah pembayarannya masuk akan
-            muncul di sini; refund dilakukan lewat dashboard Midtrans.)
+            Tidak ada refund yang masih menunggu tindak lanjut. Refund otomatis
+            dicatat saat Midtrans berhasil; kegagalan tetap muncul di sini untuk
+            ditindaklanjuti manual.
           </div>
         )}
       </section>

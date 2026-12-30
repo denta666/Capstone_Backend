@@ -7,6 +7,9 @@ import { PHONE_RE } from '../auth/dto';
 import { CurrentUser, Roles } from '../common/decorators';
 import { ApplicationStatus, UserRole } from '../common/enums';
 import { SellerApplication, User } from '../entities';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { isUniqueViolation } from '../common/database-errors';
 
 // Sama dengan _productTypes dan _sources di seller_application_screen.dart
 const TYPES = ['Kompos'];
@@ -42,6 +45,7 @@ export class ApplicationsService {
   constructor(
     @InjectRepository(SellerApplication) private readonly repo: Repository<SellerApplication>,
     @InjectDataSource() private readonly ds: DataSource,
+    private readonly notifications: NotificationsService,
   ) {}
 
   mine(user: User) { return this.repo.findOne({ where: { userId: user.id } }).then((a) => (a ? toDto(a) : null)); }
@@ -51,10 +55,18 @@ export class ApplicationsService {
     const existing = await this.repo.findOne({ where: { userId: user.id } });
     if (existing?.status === ApplicationStatus.menunggu) throw new ConflictException('Pengajuanmu masih menunggu verifikasi');
 
-    const saved = await this.repo.save(this.repo.create({
-      ...(existing ?? {}), userId: user.id, ...dto,
-      status: ApplicationStatus.menunggu, rejectionNote: null, decidedAt: null, submittedAt: new Date(),
-    }));
+    let saved: SellerApplication;
+    try {
+      saved = await this.repo.save(this.repo.create({
+        ...(existing ?? {}), userId: user.id, ...dto,
+        status: ApplicationStatus.menunggu, rejectionNote: null, decidedAt: null, submittedAt: new Date(),
+      }));
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ConflictException('Pengajuanmu masih menunggu verifikasi');
+      }
+      throw error;
+    }
     if (!user.phone) await this.ds.getRepository(User).update({ id: user.id }, { phone: dto.phone });
     return toDto(await this.repo.findOneOrFail({ where: { id: saved.id } }));
   }
@@ -79,7 +91,17 @@ export class ApplicationsService {
         a.rejectionNote = dto.note || 'Informasi usaha belum memenuhi syarat. Lengkapi lalu ajukan kembali.';
       }
       await m.save(SellerApplication, a);
-      return toDto(await m.findOneOrFail(SellerApplication, { where: { id } }));
+      const saved = toDto(await m.findOneOrFail(SellerApplication, { where: { id } }));
+      await this.notifications.create({
+        userId: a.userId,
+        type: 'seller-application',
+        title: dto.approve ? 'Pengajuan penjual disetujui' : 'Pengajuan penjual ditolak',
+        body: dto.approve
+          ? 'Akunmu sekarang berstatus penjual.'
+          : (dto.note || 'Pengajuanmu ditolak. Lengkapi data lalu ajukan kembali.'),
+        link: '/account',
+      });
+      return saved;
     });
   }
 }
@@ -100,7 +122,7 @@ export class AdminApplicationsController {
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([SellerApplication, User])],
+  imports: [TypeOrmModule.forFeature([SellerApplication, User]), NotificationsModule],
   controllers: [ApplicationsController, AdminApplicationsController],
   providers: [ApplicationsService],
 })

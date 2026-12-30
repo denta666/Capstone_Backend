@@ -3,11 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'crypto';
-import { MoreThan, Repository } from 'typeorm';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import { IsNull, MoreThan, Repository } from 'typeorm';
 import { JwtPayload } from '../common/auth.types';
 import { UserRole } from '../common/enums';
-import { User } from '../entities';
+import { isUniqueViolation } from '../common/database-errors';
+import { AuthSession, User } from '../entities';
 import { MailService } from '../mail/mail.service';
 import { toUserDto } from '../users/user.mapper';
 import { RegisterDto, UpdateProfileDto } from './dto';
@@ -15,6 +16,11 @@ import { RegisterDto, UpdateProfileDto } from './dto';
 // Hash tiruan untuk menyamakan waktu respon saat email tidak ditemukan.
 const DUMMY_HASH = '$2a$12$C6UzMDM.H6dfI/f/IKcEeO5dQkKQ5mQ8v0b1l3Wc1m0e3Yw0o8k5K';
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+const sameHash = (a: string, b: string) => {
+  const left = Buffer.from(a, 'hex');
+  const right = Buffer.from(b, 'hex');
+  return left.length === right.length && timingSafeEqual(left, right);
+};
 
 @Injectable()
 export class AuthService {
@@ -22,33 +28,66 @@ export class AuthService {
 
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(AuthSession) private readonly sessions: Repository<AuthSession>,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
   ) {}
 
-  private async issueTokens(user: User) {
-    const base = { sub: user.id, tv: user.tokenVersion };
+  private async signSessionTokens(user: User, sessionId: string) {
+    const base = { sub: user.id, tv: user.tokenVersion, sid: sessionId };
     const accessToken = await this.jwt.signAsync({ ...base, typ: 'access' } satisfies JwtPayload);
-    const refreshToken = await this.jwt.signAsync({ ...base, typ: 'refresh' } satisfies JwtPayload, {
+    const refreshToken = await this.jwt.signAsync({
+      ...base,
+      typ: 'refresh',
+      jti: randomBytes(24).toString('hex'),
+    } satisfies JwtPayload, {
       secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
       expiresIn: this.config.get('JWT_REFRESH_EXPIRES_IN') ?? '30d',
     });
-    return { accessToken, refreshToken, user: toUserDto(user) };
+    const claims = await this.jwt.verifyAsync<JwtPayload>(refreshToken, {
+      secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
+    });
+    if (!claims.exp) throw new Error('Refresh token tidak memiliki masa berlaku');
+    return {
+      accessToken,
+      refreshToken,
+      refreshTokenHash: sha256(refreshToken),
+      expiresAt: new Date(claims.exp * 1000),
+    };
+  }
+
+  private async issueTokens(user: User) {
+    const sessionId = randomUUID();
+    const tokens = await this.signSessionTokens(user, sessionId);
+    await this.sessions.save(this.sessions.create({
+      id: sessionId,
+      userId: user.id,
+      refreshTokenHash: tokens.refreshTokenHash,
+      expiresAt: tokens.expiresAt,
+      revokedAt: null,
+    }));
+    return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, user: toUserDto(user) };
   }
 
   /** Semua akun baru adalah pembeli (sama seperti AuthController.register di Flutter). */
   async register(dto: RegisterDto) {
     if (await this.users.exists({ where: { email: dto.email } })) throw new ConflictException('Email sudah terdaftar');
-    const user = await this.users.save(
-      this.users.create({
-        name: dto.name,
-        email: dto.email,
-        phone: dto.phone ?? '',
-        passwordHash: await bcrypt.hash(dto.password, 12),
-        role: UserRole.pembeli,
-      }),
-    );
+    let user: User;
+    try {
+      user = await this.users.save(
+        this.users.create({
+          name: dto.name,
+          email: dto.email,
+          phone: dto.phone ?? '',
+          passwordHash: await bcrypt.hash(dto.password, 12),
+          role: UserRole.pembeli,
+        }),
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new ConflictException('Email sudah terdaftar');
+      throw error;
+    }
     return this.issueTokens(user);
   }
 
@@ -67,10 +106,45 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token tidak valid');
     }
     const user = await this.users.findOne({ where: { id: payload.sub } });
-    if (payload.typ !== 'refresh' || !user || user.tokenVersion !== payload.tv) {
+    if (payload.typ !== 'refresh' || !payload.sid || !payload.jti || !user || user.tokenVersion !== payload.tv) {
       throw new UnauthorizedException('Refresh token tidak valid');
     }
-    return this.issueTokens(user);
+    const session = await this.sessions.findOne({
+      where: {
+        id: payload.sid,
+        userId: user.id,
+        revokedAt: IsNull(),
+        expiresAt: MoreThan(new Date()),
+      },
+    });
+    if (!session) throw new UnauthorizedException('Refresh token tidak valid');
+
+    const oldHash = sha256(refreshToken);
+    if (!sameHash(oldHash, session.refreshTokenHash)) {
+      await this.sessions.update({ id: session.id, revokedAt: IsNull() }, { revokedAt: new Date() });
+      throw new UnauthorizedException('Refresh token sudah digunakan atau dicabut');
+    }
+
+    const tokens = await this.signSessionTokens(user, session.id);
+    const rotated = await this.sessions.update(
+      {
+        id: session.id,
+        userId: user.id,
+        refreshTokenHash: oldHash,
+        revokedAt: IsNull(),
+        expiresAt: MoreThan(new Date()),
+      },
+      { refreshTokenHash: tokens.refreshTokenHash, expiresAt: tokens.expiresAt },
+    );
+    if (rotated.affected !== 1) throw new UnauthorizedException('Refresh token sudah digunakan atau dicabut');
+    return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, user: toUserDto(user) };
+  }
+
+  async logout(user: User, sessionId: string) {
+    await this.sessions.update(
+      { id: sessionId, userId: user.id, revokedAt: IsNull() },
+      { revokedAt: new Date() },
+    );
   }
 
   async updateProfile(user: User, dto: UpdateProfileDto) {
@@ -84,6 +158,7 @@ export class AuthService {
     if (!(await bcrypt.compare(current, user.passwordHash))) throw new BadRequestException('Kata sandi saat ini salah');
     user.passwordHash = await bcrypt.hash(next, 12);
     user.tokenVersion += 1; // semua token lama jadi tidak berlaku
+    await this.sessions.update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
     return this.issueTokens(await this.users.save(user));
   }
 
@@ -115,6 +190,7 @@ export class AuthService {
     user.tokenVersion += 1;
     user.resetTokenHash = null;
     user.resetTokenExpires = null;
+    await this.sessions.update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
     await this.users.save(user);
     return { message: 'Kata sandi diperbarui. Silakan masuk.' };
   }

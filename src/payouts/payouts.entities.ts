@@ -24,5 +24,8 @@ export class Payout {
   @Column({ type: 'varchar', nullable: true }) reference!: string | null;
   @Column({ type: 'text', nullable: true }) note!: string | null;
   @Column({ name: 'paid_by' }) paidBy!: string;
+  @Column({ type: 'varchar', default: 'manual' }) status!: string;
+  @Column({ type: 'varchar', default: 'manual' }) provider!: string;
+  @Column({ type: 'jsonb', nullable: true }) raw!: unknown;
   @Column({ name: 'created_at', type: 'timestamptz', default: () => 'now()' }) createdAt!: Date;
 }

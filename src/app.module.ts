@@ -22,6 +22,8 @@ import { PhotoCheckModule } from './photo-check/photo-check.module';
 import { HealthController } from './health.controller';
 import { PublicController } from './public.controller';
 import { PayoutsModule } from './payouts/payouts.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { GuidesModule } from './guides/guides.module';
 
 @Module({
   imports: [
@@ -29,7 +31,7 @@ import { PayoutsModule } from './payouts/payouts.module';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: () => ({ ...buildDbOptions(process.env), autoLoadEntities: true }) }),
     AuthModule, MailModule, AdminModule, ApplicationsModule, ProductsModule, SellerModule, OrdersModule, PaymentsModule,
-    ReviewsModule, ProductionLogModule, FeedbackModule, LearningModule, UploadsModule, PhotoCheckModule, PayoutsModule,
+    ReviewsModule, ProductionLogModule, FeedbackModule, LearningModule, UploadsModule, PhotoCheckModule, PayoutsModule, NotificationsModule, GuidesModule,
   ],
   controllers: [HealthController, PublicController],
   providers: [

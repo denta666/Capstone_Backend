@@ -17,6 +17,7 @@ export function toProductDto(p: Product) {
     imageUrl: p.imageUrl,
     ownerEmail: p.owner?.email ?? null,
     isActive: p.isActive,
-    isListed: p.isActive && p.stock > 0,
+    reviewStatus: p.reviewStatus,
+    isListed: p.isActive && p.stock > 0 && p.reviewStatus === 'approved',
   };
 }

@@ -6,7 +6,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY main.py model_gambarkompos.keras ./
+COPY main.py image_decision.py model_gambarkompos.keras ./
+COPY external_models ./external_models
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from 'class-validator';
-import { CurrentUser, Roles } from '../common/decorators';
+import { CurrentUser, RequirePermission, Roles } from '../common/decorators';
 import { UserRole } from '../common/enums';
 import { User } from '../entities';
 import { PayoutsService } from './payouts.service';
@@ -16,6 +16,7 @@ export class BankAccountDto {
 
 export class CreatePayoutDto {
   @IsUUID() sellerId!: string;
+  @IsUUID() idempotencyKey!: string;
   @IsInt() @Min(1) @Max(1_000_000_000) amount!: number;
   @Transform(trim) @IsOptional() @IsString() @MaxLength(100) reference?: string;
   @Transform(trim) @IsOptional() @IsString() @MaxLength(300) note?: string;
@@ -34,12 +35,11 @@ export class SellerPayoutsController {
 }
 
 /** Halaman Pencairan di panel admin. */
-@Roles(UserRole.admin)
 @Controller('admin/payouts')
 export class AdminPayoutsController {
   constructor(private readonly svc: PayoutsService) {}
 
-  @Get('due') due() { return this.svc.due(); }
-  @Get() history() { return this.svc.allHistory(); }
-  @Post() create(@CurrentUser() admin: User, @Body() dto: CreatePayoutDto) { return this.svc.createPayout(admin, dto); }
+  @RequirePermission('payout.view') @Get('due') due() { return this.svc.due(); }
+  @RequirePermission('payout.view') @Get() history() { return this.svc.allHistory(); }
+  @RequirePermission('payout.create') @Post() create(@CurrentUser() admin: User, @Body() dto: CreatePayoutDto) { return this.svc.createPayout(admin, dto); }
 }

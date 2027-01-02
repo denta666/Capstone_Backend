@@ -66,7 +66,12 @@ export class SellerOrdersService {
       if (head?.order) {
         const subtotal = (head.items ?? []).reduce((sum, item) => sum + item.price * item.qty, 0);
         const refundAmount = subtotal + head.shipping;
-        await this.refunds.refundPaidOrder(head.orderId, refundAmount, 'Pesanan dibatalkan oleh penjual');
+        await this.refunds.refundPaidOrder(
+          head.orderId,
+          refundAmount,
+          'Pesanan dibatalkan oleh penjual',
+          `seller-order-${head.id}`,
+        );
       }
     }
     const head = await this.repo.findOne({ where: { id }, relations: REL });

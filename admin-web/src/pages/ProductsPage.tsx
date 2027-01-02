@@ -66,6 +66,26 @@ export function ProductsPage({ confirm, toast }: ProductsPageProps) {
     }
   }
 
+  async function review(p: Product, decision: 'approve' | 'reject') {
+    const approve = decision === 'approve';
+    const r = await confirm({
+      title: approve ? 'Setujui produk?' : 'Tolak produk?',
+      text: approve
+        ? `"${p.name}" akan diaktifkan dan dapat tampil di marketplace.`
+        : `"${p.name}" akan ditolak dan tetap tidak tampil di marketplace.`,
+      confirmLabel: approve ? 'Setujui' : 'Tolak',
+      danger: !approve,
+    });
+    if (!r.ok) return;
+    try {
+      await api('PATCH', `/admin/products/${encodeURIComponent(p.id)}/review`, { decision });
+      toast(approve ? 'Produk disetujui' : 'Produk ditolak');
+      await load();
+    } catch (err) {
+      toast((err as Error).message);
+    }
+  }
+
   async function remove(p: Product) {
     const r = await confirm({
       title: 'Hapus produk permanen?',
@@ -105,6 +125,7 @@ export function ProductsPage({ confirm, toast }: ProductsPageProps) {
           >
             <option value="">Semua</option>
             <option value="listed">Tayang</option>
+            <option value="pending">Menunggu verifikasi</option>
             <option value="inactive">Nonaktif</option>
             <option value="empty">Stok habis</option>
           </select>
@@ -148,7 +169,11 @@ export function ProductsPage({ confirm, toast }: ProductsPageProps) {
                     <td className="num">{formatRupiah(p.price)}</td>
                     <td className="num">{p.stock}</td>
                     <td>
-                      {p.isListed ? (
+                      {p.reviewStatus === 'pending' ? (
+                        <span className="chip warn">Menunggu verifikasi</span>
+                      ) : p.reviewStatus === 'rejected' ? (
+                        <span className="chip bad">Ditolak</span>
+                      ) : p.isListed ? (
                         <span className="chip">Tayang</span>
                       ) : p.isActive ? (
                         <span className="chip warn">Stok habis</span>
@@ -158,13 +183,30 @@ export function ProductsPage({ confirm, toast }: ProductsPageProps) {
                     </td>
                     <td>
                       <div className="actions">
-                        <button
-                          className={`btn small ${p.isActive ? 'danger' : ''}`}
-                          type="button"
-                          onClick={() => toggleActive(p)}
-                        >
-                          {p.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                        </button>
+                        {p.reviewStatus === 'pending' ? (
+                          <>
+                            <button
+                              className="btn small"
+                              type="button"
+                              disabled={!p.imageUrl}
+                              title={!p.imageUrl ? 'Penjual harus menambahkan foto sebelum produk dapat disetujui.' : undefined}
+                              onClick={() => review(p, 'approve')}
+                            >
+                              Setujui
+                            </button>
+                            <button className="btn small danger" type="button" onClick={() => review(p, 'reject')}>
+                              Tolak
+                            </button>
+                          </>
+                        ) : p.reviewStatus === 'approved' ? (
+                          <button
+                            className={`btn small ${p.isActive ? 'danger' : ''}`}
+                            type="button"
+                            onClick={() => toggleActive(p)}
+                          >
+                            {p.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                          </button>
+                        ) : null}
                         <button
                           className="btn small danger"
                           type="button"

@@ -8,6 +8,7 @@ export class PageQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
 }
 export class UsersQuery extends PageQuery { @IsOptional() @IsEnum(UserRole) role?: UserRole }
-export class ProductsQuery extends PageQuery { @IsOptional() @IsIn(['listed', 'inactive', 'empty']) status?: string }
+export class ProductsQuery extends PageQuery { @IsOptional() @IsIn(['listed', 'inactive', 'empty', 'pending']) status?: string }
 export class OrdersQuery extends PageQuery { @IsOptional() @IsEnum(OrderStatus) status?: OrderStatus }
 export class ActiveDto { @IsBoolean() isActive!: boolean }
+export class ProductReviewDto { @IsIn(['approve', 'reject']) decision!: 'approve' | 'reject' }

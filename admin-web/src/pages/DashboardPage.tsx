@@ -106,7 +106,7 @@ export function DashboardPage({ onPendingChange }: DashboardPageProps) {
       </section>
 
       <section className="block">
-        <h3>Perlu refund manual</h3>
+        <h3>Refund perlu ditindaklanjuti</h3>
         {stats.needRefund.length ? (
           <div className="table-wrap">
             <table>
@@ -114,6 +114,7 @@ export function DashboardPage({ onPendingChange }: DashboardPageProps) {
                 <tr>
                   <th>Pesanan</th>
                   <th>Penerima</th>
+                  <th>Status</th>
                   <th className="num">Jumlah</th>
                   <th>Tanggal</th>
                 </tr>
@@ -123,7 +124,8 @@ export function DashboardPage({ onPendingChange }: DashboardPageProps) {
                   <tr key={r.id}>
                     <td>{r.id}</td>
                     <td>{r.recipient}</td>
-                    <td className="num">{formatRupiah(r.total)}</td>
+                    <td>{r.refundStatus === 'processing' ? 'Diproses' : 'Manual'}</td>
+                    <td className="num">{formatRupiah(r.refundAmount)}</td>
                     <td>{formatTanggal(r.createdAt)}</td>
                   </tr>
                 ))}

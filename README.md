@@ -16,7 +16,7 @@ Repository ini juga berisi:
 | API | `http://localhost:3100/api/v1` | REST API, autentikasi, pesanan, pembayaran, upload, dan admin |
 | Panel admin | `http://localhost:5173` | Verifikasi penjual, moderasi, laporan, pencairan, dan audit |
 | Landing page | `http://localhost:3100/` | Promosi aplikasi dan tautan Google Play |
-| Model API | Internal Docker `http://model-api:8000` | Prediksi apakah foto merupakan kompos |
+| Model API | Internal Docker `http://model-api:8000` | SVM prediksi kematangan dari indikator kompos dan pemeriksaan foto produk |
 | PostgreSQL | `127.0.0.1:5432` | Database utama |
 
 ## Jalankan (Docker)
@@ -84,9 +84,9 @@ Login dengan akun admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` di `.env`).
 | Ringkasan | jumlah pengguna/produk/pesanan, omzet, grafik 7 hari, daftar refund yang masih menunggu tindak lanjut |
 | Pengajuan penjual | setujui / tolak (dengan alasan), filter status, badge jumlah yang menunggu |
 | Pengguna | cari nama/email, filter peran |
-| Produk | cari, filter (tayang / nonaktif / stok habis), **moderasi**: nonaktifkan, aktifkan, atau hapus produk |
+| Produk | cari, filter (tayang / menunggu verifikasi / nonaktif / stok habis), **moderasi**: setujui/tolak produk pending, nonaktifkan, aktifkan, atau hapus |
 | Pesanan | filter status, rincian barang, status pembayaran |
-| Pencairan | daftar saldo penjual, pencairan manual atau Midtrans Iris, serta riwayat metode pencairan |
+| Pencairan | daftar saldo penjual, pencairan manual atau Midtrans Iris, serta riwayat metode pencairan; status Iris yang belum pasti tetap menahan saldo dan referensinya harus dicocokkan sebelum tindakan lain |
 | Feedback | feedback dari pengguna beserta tautan foto lampiran |
 | Audit Log | jejak permanen aksi ubah data admin dari tabel `admin_audit_logs` |
 
@@ -147,7 +147,7 @@ Mode `mock`: `POST /orders/:id/payment/simulate {"result":"settlement|pending|de
 | L | `GET/PATCH /auth/me` · `POST /auth/change-password` · `POST /auth/logout` |
 | L | `DELETE /account` |
 | P | `GET /products?q=&category=&sort=&limit=&offset=` · `GET /products/featured` · `GET /products/categories` · `GET /products/:id` · `GET /products/:id/reviews` · `GET /health` |
-| L | `POST /products/:id/reviews` · `POST /uploads/images` (multipart `file`) · `POST /photo-check` |
+| L | `POST /products/:id/reviews` · `POST /uploads/images` (multipart `file`) · `POST /uploads/product-images` (foto produk) · `POST /photo-check/agent/chat` · `GET /photo-check/agent/predict-production/schema` · `POST /photo-check/agent/predict-production` |
 | L | `POST /orders` · `GET /orders` · `GET /orders/:id` · `POST /orders/:id/cancel` · `POST /orders/:id/payment` · `POST /orders/:id/payment/sync` |
 | P | `POST /payments/midtrans/notification` (webhook, diverifikasi signature) |
 | L | `POST /seller-applications` · `GET /seller-applications/me` |
@@ -155,13 +155,17 @@ Mode `mock`: `POST /orders/:id/payment/simulate {"result":"settlement|pending|de
 | S | `GET /seller/orders` · `GET /seller/orders/:id` · `PATCH /seller/orders/:id/status` · `GET /seller/report?days=7\|30\|0` |
 | S | `GET/PUT /seller/bank-account` · `GET /seller/balance` · `GET /seller/payouts` |
 | A | `GET /admin/seller-applications?status=` · `PATCH /admin/seller-applications/:id/decision` `{approve, note?}` |
-| A | `GET /admin/stats` · `GET /admin/users?q=&role=` · `GET /admin/products?q=&status=` · `PATCH /admin/products/:id/active` · `GET /admin/orders?status=` · `GET /admin/feedback` · `GET /admin/audit-logs` |
+| A | `GET /admin/stats` · `GET /admin/users?q=&role=` · `GET /admin/products?q=&status=` · `PATCH /admin/products/:id/review` · `PATCH /admin/products/:id/active` · `GET /admin/orders?status=` · `GET /admin/feedback` · `GET /admin/audit-logs` |
 | A | `GET /admin/payouts/due` · `GET /admin/payouts` · `POST /admin/payouts` |
 | L | `GET/POST /production-logs` · `PATCH/DELETE /production-logs/:id` · `GET /production-logs/summary` |
 | L/P | `POST /feedback` (tamu boleh) · `GET /feedback/mine` |
 | L | `GET/PUT /learning-progress` |
 | P | `GET /guides` · `GET /guides/:id` |
 | L | `GET /notifications` · `POST /notifications/:id/read` · `POST /notifications/read-all` |
+
+Prediksi kematangan kompos tersedia di tab Produksi pada aplikasi penjual. Form memakai dropdown untuk kelembapan, warna, bau, tekstur, bahan awal yang terlihat, dan kondisi lendir; umur kompos diisi dalam hari. Pilihan dropdown dikodekan ke fitur one-hot yang dipakai SVM. `GET /photo-check/agent/predict-production/schema` memberikan pilihan yang tersedia dari metadata model; `POST /photo-check/agent/predict-production` mengembalikan kelas prediksi dan margin keputusan (bukan probabilitas).
+
+Foto produk diunggah melalui `/uploads/product-images`, lalu diverifikasi ulang oleh server saat produk dibuat atau fotonya diganti. Dengan threshold `0.5` dan margin review default `0.05`, skor `≤ 0.45` ditolak, skor `> 0.45` dan `< 0.55` masuk status pending/inaktif untuk keputusan admin, dan skor `≥ 0.55` disetujui model. Produk tanpa foto juga pending dan tidak dapat disetujui sebelum seller menambahkan foto. Seller tidak dapat mengaktifkan produk pending/ditolak; hanya admin yang dapat menyetujui status pending. Jika model tidak tersedia, penyimpanan produk gagal (tidak fail-open). Threshold dan margin dapat diatur lewat `MODEL_THRESHOLD` dan `MODEL_REVIEW_MARGIN`; batas-batas ini belum dikalibrasi untuk produksi. Model `model_gambarkompos.keras` tetap perlu divalidasi dengan contoh kompos padat/cair, dikemas/tanpa kemasan; perubahan rentang skor tidak melatih ulang model. `/uploads/images` tetap terpisah untuk foto umum seperti lampiran feedback.
 
 Error berbentuk `{ "statusCode": 409, "message": "Stok Kompos tidak cukup (tersisa 3)" }` — `message` berbahasa Indonesia dan aman ditampilkan ke pengguna (untuk validasi, `message` berupa array).
 
@@ -176,7 +180,7 @@ Error berbentuk `{ "statusCode": 409, "message": "Stok Kompos tidak cukup (tersi
 
 ## Belum tercakup / perlu keputusanmu sebelum production
 
-- **Refund**: pembatalan pesanan yang sudah dibayar online mencoba refund otomatis saat provider Midtrans aktif. Jika gagal atau kredensial tidak tersedia, refund berstatus manual dan ditampilkan pada Ringkasan admin.
+- **Refund**: setiap pembatalan bagian penjual memakai kunci idempotensi, dicatat kumulatif, dan dibatasi sebesar total pembayaran. Status otomatis yang gagal/belum pasti ditampilkan untuk tindak lanjut manual.
 - **Email**: lupa kata sandi hanya mencetak token ke log server. Sambungkan ke layanan email sebelum dipakai nyata.
 - **Pesanan untuk produk tanpa pemilik** (`owner_id` null) tidak punya penjual yang bisa memprosesnya. Di mode demo semua produk contoh dimiliki penjual demo.
 - **Refresh token** dirotasi dan hash token aktif disimpan per sesi; penggunaan ulang token lama mencabut sesi tersebut. Logout mencabut sesi di server. Perubahan/reset kata sandi membatalkan semua sesi akun.

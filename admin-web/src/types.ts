@@ -41,7 +41,13 @@ export interface DashboardStats {
   revenue: number;
   pendingApplications: number;
   daily: { date: string; orders: number; gmv: number }[];
-  needRefund: { id: string; total: number; recipient: string; createdAt: string }[];
+  needRefund: {
+    id: string;
+    refundAmount: number;
+    refundStatus: string;
+    recipient: string;
+    createdAt: string;
+  }[];
 }
 
 export interface SellerApplication {
@@ -67,9 +73,11 @@ export interface Product {
   price: number;
   unit: string;
   stock: number;
+  imageUrl: string | null;
   seller: string;
   ownerEmail: string | null;
   isActive: boolean;
+  reviewStatus: 'pending' | 'approved' | 'rejected';
   isListed: boolean;
 }
 

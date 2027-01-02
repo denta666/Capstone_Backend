@@ -5,3 +5,4 @@ uvicorn>=0.30
 python-multipart>=0.0.9
 pillow>=10
 numpy
+scikit-learn==1.6.1

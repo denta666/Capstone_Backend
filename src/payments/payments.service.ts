@@ -56,7 +56,12 @@ export class PaymentsService {
       if (result === PaymentResult.settlement) {
         if (order.status === OrderStatus.dibatalkan) {
           this.log.error(`PERLU REFUND: ${orderId} dibayar setelah dibatalkan`);
-          await this.refunds.refundPaidOrder(orderId, order.total, 'Pembayaran masuk setelah pesanan dibatalkan');
+          await this.refunds.refundPaidOrder(
+            orderId,
+            order.total,
+            'Pembayaran masuk setelah pesanan dibatalkan',
+            `late-payment-${orderId}`,
+          );
           return { applied: false, reason: 'pesanan sudah dibatalkan' };
         }
         const applied = await this.ordersSvc.markPaidInTx(m, order);

@@ -12,7 +12,7 @@ export class ProductFieldsDto {
   @Type(() => Number) @IsInt() @Min(0) @Max(1_000_000) stock!: number;
   @Transform(trim) @IsString() @Length(2, 100) location!: string;
   @Transform(trim) @IsString() @Length(1, 2000) description!: string;
-  /** Hasil dari POST /uploads/images, atau URL http(s). Kirim null untuk menghapus foto. */
+  /** Path dari POST /uploads/product-images. Kirim null untuk menghapus foto. */
   @IsOptional() @IsString() @MaxLength(500) imageUrl?: string | null;
 }
 

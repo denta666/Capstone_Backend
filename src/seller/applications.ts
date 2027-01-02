@@ -10,6 +10,7 @@ import { SellerApplication, User } from '../entities';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { isUniqueViolation } from '../common/database-errors';
+import { RequirePermission } from '../common/decorators';
 
 // Sama dengan _productTypes dan _sources di seller_application_screen.dart
 const TYPES = ['Kompos'];
@@ -113,11 +114,12 @@ export class ApplicationsController {
   @Post() submit(@CurrentUser() u: User, @Body() dto: ApplicationDto) { return this.svc.submit(u, dto); }
 }
 
-@Roles(UserRole.admin)
 @Controller('admin/seller-applications')
 export class AdminApplicationsController {
   constructor(private readonly svc: ApplicationsService) {}
+  @RequirePermission('seller_application.view')
   @Get() list(@Query() q: ListQuery) { return this.svc.list(q.status); }
+  @RequirePermission('seller_application.review')
   @Patch(':id/decision') decide(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecisionDto) { return this.svc.decide(id, dto); }
 }
 

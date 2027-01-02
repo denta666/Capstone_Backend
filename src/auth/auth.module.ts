@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AdminAuditInterceptor } from '../common/admin-audit.interceptor';
 import { AuthSession, User } from '../entities';
 import { PayoutsModule } from '../payouts/payouts.module';
+import { RbacModule } from '../rbac/rbac.module';
 import { AccountController } from './account.controller';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
@@ -16,6 +17,7 @@ import { AuthService } from './auth.service';
   imports: [
     TypeOrmModule.forFeature([User, AuthSession]),
     PayoutsModule,
+    RbacModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (c: ConfigService) => ({

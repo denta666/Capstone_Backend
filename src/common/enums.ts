@@ -2,8 +2,13 @@
  * Nilai enum SAMA PERSIS dengan nama enum di Flutter (Dart `enum.name`),
  * sehingga di app cukup `Enum.values.byName(json['status'])`.
  */
-export enum UserRole { pembeli = 'pembeli', penjual = 'penjual', admin = 'admin' }
+export enum UserRole {
+  pembeli = 'pembeli', penjual = 'penjual', admin = 'admin',
+  /** Staf panel admin dengan izin terbatas (lihat tabel roles/permissions). */
+  admin_keuangan = 'admin_keuangan', moderator = 'moderator',
+}
 export enum ApplicationStatus { menunggu = 'menunggu', disetujui = 'disetujui', ditolak = 'ditolak' }
+export enum ProductReviewStatus { pending = 'pending', approved = 'approved', rejected = 'rejected' }
 
 export enum OrderStatus {
   menungguPembayaran = 'menungguPembayaran',
@@ -34,11 +39,11 @@ export enum PaymentResult {
   expired = 'expired',
 }
 
-export enum ProductionType { kompos = 'kompos' }
+export enum ProductionType { kompos = 'kompos', maggot = 'maggot' }
 export enum ProductionStatus { berjalan = 'berjalan', selesai = 'selesai', gagal = 'gagal' }
 export enum FeedbackCategory { saran = 'saran', masalah = 'masalah', fitur = 'fitur', lainnya = 'lainnya' }
 
-export const PRODUCT_CATEGORIES = ['Kompos'] as const;
+export const PRODUCT_CATEGORIES = ['Kompos', 'Maggot BSF', 'Pupuk Organik', 'Perlengkapan'] as const;
 
 /** Tarif contoh, sama dengan `_couriers` di checkout_screen.dart. Server yang menentukan ongkir. */
 export const COURIERS: Record<string, { fee: number; pickup: boolean }> = {

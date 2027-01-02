@@ -1,58 +1,84 @@
 import {
-  BadRequestException, Controller, Logger, Module, Post, ServiceUnavailableException,
-  UploadedFile, UseInterceptors,
+  BadRequestException, Body, Controller, Get, Logger, Module, Post, ServiceUnavailableException,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
-import { memoryStorage } from 'multer';
 import { Public } from '../common/decorators';
+import { PhotoCheckService } from './photo-check.service';
 
-/** Jenis gambar ditentukan dari isi file (magic bytes), bukan Content-Type yang bisa dipalsukan. */
-function detectImage(buf: Buffer): { ext: string; mime: string } | null {
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
-  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { ext: 'png', mime: 'image/png' };
-  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
-  return null;
-}
-
-/**
- * Memeriksa apakah sebuah foto adalah kompos, memakai layanan model (model_api, FastAPI).
- * Foto TIDAK disimpan; hanya diteruskan lalu dibuang.
- * Publik (aplikasi belum login saat memilih foto), jadi dibatasi ketat per IP.
- */
+/** Proxy untuk fitur EcoBot dan prediksi produksi; pemeriksaan foto dipakai saat seller menyimpan produk. */
 @Controller('photo-check')
 export class PhotoCheckController {
   private readonly log = new Logger('PhotoCheck');
 
-  @Public() @Post() @Throttle({ default: { limit: 20, ttl: 60_000 } })
-  @UseInterceptors(FileInterceptor('file', {
-    storage: memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
-  }))
-  async check(@UploadedFile() file?: Express.Multer.File) {
-    if (!file) throw new BadRequestException('Pilih foto dulu');
-    const detected = detectImage(file.buffer);
-    if (!detected) throw new BadRequestException('Hanya foto JPG, PNG, atau WEBP yang valid');
+  /** Agen RAG EcoHome. Permintaan diproksi ke model API dengan timeout dan fallback aman. */
+  @Public() @Post('agent/chat') @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async agentChat(@Body() body: { message?: string; role?: string }) {
+    const message = body?.message?.trim();
+    if (!message) throw new BadRequestException('Pesan tidak boleh kosong');
+
     const base = (process.env.MODEL_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
-
-    const form = new FormData();
-    form.append('file', new Blob([new Uint8Array(file.buffer)], { type: detected.mime }), `foto.${detected.ext}`);
-
-    let res: Response;
     try {
-      res = await fetch(`${base}/predict`, { method: 'POST', body: form, signal: AbortSignal.timeout(15_000) });
+      const res = await fetch(`${base}/agent/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, role: body.role || 'pembeli' }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`Model API membalas ${res.status}`);
+      return await res.json();
     } catch (e) {
-      this.log.warn(`Layanan model tidak terjangkau di ${base}: ${(e as Error).message}`);
-      throw new ServiceUnavailableException('Pemeriksaan foto sedang tidak tersedia');
+      this.log.warn(`Agen RAG tidak terjangkau: ${(e as Error).message}`);
+      throw new ServiceUnavailableException('Asisten EcoBot sedang tidak tersedia');
     }
-    if (!res.ok) {
-      this.log.warn(`Layanan model membalas ${res.status}`);
-      throw new ServiceUnavailableException('Pemeriksaan foto sedang tidak tersedia');
+  }
+
+  @Public() @Get('agent/predict-production/schema') @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async predictProductionSchema() {
+    const base = (process.env.MODEL_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/predict-production/schema`, {
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new BadRequestException(typeof data?.detail === 'string' ? data.detail : 'Model prediksi produksi belum tersedia');
+      }
+      return data;
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      this.log.warn(`Model prediksi produksi tidak terjangkau: ${(e as Error).message}`);
+      throw new ServiceUnavailableException('Prediksi produksi sedang tidak tersedia');
     }
-    const body = (await res.json()) as { kompos: boolean; score: number };
-    return { kompos: body.kompos, score: body.score };
+  }
+
+  @Public() @Post('agent/predict-production') @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async predictProduction(@Body() body: { features?: Record<string, number> }) {
+    if (!body?.features) throw new BadRequestException('Data fitur prediksi wajib diisi');
+
+    const base = (process.env.MODEL_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/predict-production`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ features: body.features }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new BadRequestException(typeof data?.detail === 'string' ? data.detail : 'Prediksi produksi gagal');
+      }
+      return data;
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      this.log.warn(`Model prediksi produksi tidak terjangkau: ${(e as Error).message}`);
+      throw new ServiceUnavailableException('Prediksi produksi sedang tidak tersedia');
+    }
   }
 }
 
-@Module({ controllers: [PhotoCheckController] })
+@Module({
+  controllers: [PhotoCheckController],
+  providers: [PhotoCheckService],
+  exports: [PhotoCheckService],
+})
 export class PhotoCheckModule {}

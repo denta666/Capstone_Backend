@@ -28,7 +28,7 @@ export class AccountController {
   @HttpCode(204)
   @Delete()
   async remove(@CurrentUser() user: User, @Body() dto: DeleteAccountDto) {
-    if (user.role === UserRole.admin) throw new ForbiddenException('Akun admin tidak bisa dihapus dari aplikasi');
+    if (user.role !== UserRole.pembeli && user.role !== UserRole.penjual) throw new ForbiddenException('Akun admin/staf tidak bisa dihapus dari aplikasi');
     if (!(await bcrypt.compare(dto.password, user.passwordHash))) throw new BadRequestException('Kata sandi salah');
 
     const running = [OrderStatus.menungguPembayaran, OrderStatus.diproses, OrderStatus.dikirim];

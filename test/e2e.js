@@ -282,7 +282,8 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
 
   section('Produk penjual & unggah gambar');
   r = await call('POST', '/seller/products', { token: buyer, body: { name: 'Kompos Budi', category: 'Kompos', price: 20000, unit: 'kg', stock: 10, location: 'Semarang', description: 'Kompos buatan sendiri' } });
-  ok(r.s === 201 && r.j.seller === 'Toko Budi' && r.j.ownerEmail === email, 'buat produk, nama toko dari pengajuan');
+  ok(r.s === 201 && r.j.seller === 'Toko Budi' && r.j.ownerEmail === email &&
+    r.j.reviewStatus === 'pending' && r.j.isActive === false, 'produk tanpa foto menunggu moderasi');
   const mine = r.j.id;
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
   const form = new FormData(); form.append('file', new Blob([png], { type: 'image/png' }), 'a.png');
@@ -291,8 +292,14 @@ const addr = { recipient: 'Budi Tester', phone: '081234567890', address: 'Jl. Ma
   const up = await fetch(BASE.replace('/api/v1', '') + img); ok(up.status === 200 && up.headers.get('content-type').includes('image/png'), 'gambar bisa diambil lewat /uploads');
   const bad = new FormData(); bad.append('file', new Blob(['<script>alert(1)</script>'], { type: 'image/png' }), 'x.png');
   r = await call('POST', '/uploads/images', { token: buyer, raw: bad }); ok(r.s === 400, 'file palsu (bukan gambar asli) ditolak walau Content-Type image/png');
+  r = await call('GET', '/admin/products?status=pending', { token: adminTok });
+  ok(r.s === 200 && r.j.items.some((p) => p.id === mine), 'produk pending masuk antrean moderasi');
   r = await call('PATCH', `/seller/products/${mine}`, { token: buyer, body: { name: 'Kompos Budi', category: 'Kompos', price: 25000, unit: 'kg', stock: 10, location: 'Semarang', description: 'Kompos buatan sendiri', imageUrl: img } });
-  ok(r.s === 200 && r.j.price === 25000 && r.j.imageUrl === img, 'ubah produk + foto');
+  ok(r.s === 400, 'foto umum tidak bisa dipakai sebagai foto produk');
+  r = await call('PATCH', `/seller/products/${mine}/active`, { token: buyer, body: { isActive: true } });
+  ok(r.s === 403, 'penjual tidak bisa mengaktifkan produk pending');
+  r = await call('PATCH', `/admin/products/${mine}/review`, { token: adminTok, body: { decision: 'approve' } });
+  ok(r.s === 409, 'produk tanpa foto tidak bisa disetujui admin');
   r = await call('PATCH', '/seller/products/p4', { token: buyer, body: { name: 'Nama Valid', category: 'Kompos', price: 100, unit: 'kg', stock: 1, location: 'Semarang', description: 'deskripsi' } }); ok(r.s === 403, 'tidak bisa mengubah produk orang lain');
   r = await call('PATCH', `/seller/products/${mine}/stock`, { token: buyer, body: { stock: 0 } });
   r = await call('GET', '/products'); ok(!r.j.items.some((p) => p.id === mine), 'stok 0 -> hilang dari marketplace');

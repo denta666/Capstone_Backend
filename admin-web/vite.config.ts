@@ -1,15 +1,14 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-const apiTarget = process.env.VITE_DEV_PROXY_TARGET || 'http://localhost:3100';
-
+// Hasil build ditulis ke dist/ agar dapat dipaketkan oleh Docker/Nginx.
 export default defineConfig({
   plugins: [react()],
+  base: '/admin/',
+  build: { outDir: 'dist', emptyOutDir: true },
   server: {
     port: 5173,
-    proxy: {
-      '/api': { target: apiTarget, changeOrigin: true },
-      '/uploads': { target: apiTarget, changeOrigin: true },
-    },
+    // npm run dev: panggilan /api diteruskan ke backend Docker (port 3100).
+    proxy: { '/api': 'http://localhost:3100' },
   },
 });

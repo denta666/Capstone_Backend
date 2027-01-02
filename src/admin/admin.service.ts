@@ -1,7 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, FindOptionsWhere, ILike, In } from 'typeorm';
-import { OrderStatus, UserRole } from '../common/enums';
+import { OrderStatus, ProductReviewStatus, UserRole } from '../common/enums';
 import { AdminAuditLog, Feedback, Order, Payment, Product, User } from '../entities';
 import { toOrderDto } from '../orders/order.mapper';
 import { toProductDto } from '../products/product.mapper';
@@ -21,7 +21,7 @@ export class AdminService {
 
     const users = await q<{ role: string; n: number }>(`SELECT role, count(*)::int AS n FROM users GROUP BY role`);
     const [prod] = await q<{ total: number; listed: number }>(
-      `SELECT count(*)::int AS total, count(*) FILTER (WHERE is_active AND stock > 0)::int AS listed FROM products`);
+      `SELECT count(*)::int AS total, count(*) FILTER (WHERE is_active AND stock > 0 AND review_status = 'approved')::int AS listed FROM products`);
     const orders = await q<{ status: string; n: number; sum: number }>(
       `SELECT status, count(*)::int AS n, COALESCE(sum(total), 0)::float8 AS sum FROM orders GROUP BY status`);
     const [apps] = await q<{ n: number }>(`SELECT count(*)::int AS n FROM seller_applications WHERE status = 'menunggu'`);
@@ -30,13 +30,25 @@ export class AdminService {
               count(*)::int AS orders,
               COALESCE(sum(total) FILTER (WHERE status <> 'dibatalkan'), 0)::float8 AS gmv
          FROM orders WHERE created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1`);
-    // Pesanan dibatalkan setelah dibayar: tampilkan hanya refund yang belum selesai.
+    // Tampilkan refund yang masih menunggu hasil, termasuk pembatalan sebagian oleh penjual.
     const needRefund = await q(
-      `SELECT o.id, o.total, o.recipient, o.created_at AS "createdAt",
+      `SELECT o.id, o.recipient, o.created_at AS "createdAt",
+              COALESCE(
+                (SELECT SUM((item->>'amount')::int)::int
+                   FROM jsonb_array_elements(
+                     CASE WHEN jsonb_typeof(p.refund_raw->'requests') = 'array'
+                       THEN p.refund_raw->'requests' ELSE '[]'::jsonb END
+                   ) AS item
+                  WHERE item->>'status' IN ('manual', 'processing')),
+                p.refund_amount, o.total
+              ) AS "refundAmount",
               COALESCE(p.refund_status, 'manual') AS "refundStatus"
          FROM orders o JOIN payments p ON p.order_id = o.id
-        WHERE o.status = 'dibatalkan' AND p.status = 'settlement'
-          AND COALESCE(p.refund_status, 'manual') NOT IN ('succeeded', 'refunded')
+        WHERE p.status = 'settlement'
+          AND (
+            p.refund_status IN ('manual', 'processing')
+            OR (o.status = 'dibatalkan' AND p.refund_status IS NULL)
+          )
         ORDER BY o.created_at DESC LIMIT 50`);
 
     const byRole = Object.fromEntries(users.map((u) => [u.role, u.n]));
@@ -68,6 +80,7 @@ export class AdminService {
     if (q.status === 'listed') qb.andWhere('p.isActive = true AND p.stock > 0');
     if (q.status === 'inactive') qb.andWhere('p.isActive = false');
     if (q.status === 'empty') qb.andWhere('p.stock = 0');
+    if (q.status === 'pending') qb.andWhere('p.reviewStatus = :reviewStatus', { reviewStatus: ProductReviewStatus.pending });
     const [rows, total] = await qb.orderBy('p.createdAt', 'DESC').addOrderBy('p.id', 'ASC').take(page(q).take).skip(page(q).skip).getManyAndCount();
     return { items: rows.map(toProductDto), total };
   }
@@ -77,7 +90,27 @@ export class AdminService {
     const repo = this.ds.getRepository(Product);
     const p = await repo.findOne({ where: { id }, relations: { owner: true } });
     if (!p) throw new NotFoundException('Produk tidak ditemukan');
+    if (isActive && p.reviewStatus !== ProductReviewStatus.approved) {
+      throw new ConflictException('Produk harus disetujui melalui moderasi sebelum diaktifkan');
+    }
     p.isActive = isActive;
+    return toProductDto(await repo.save(p));
+  }
+
+  async reviewProduct(id: string, decision: 'approve' | 'reject') {
+    const repo = this.ds.getRepository(Product);
+    const p = await repo.findOne({ where: { id }, relations: { owner: true } });
+    if (!p) throw new NotFoundException('Produk tidak ditemukan');
+    if (p.reviewStatus !== ProductReviewStatus.pending) {
+      throw new ConflictException('Produk tidak sedang menunggu verifikasi');
+    }
+    if (decision === 'approve' && !p.imageUrl) {
+      throw new ConflictException('Penjual harus menambahkan foto sebelum produk dapat disetujui');
+    }
+    p.reviewStatus = decision === 'approve'
+      ? ProductReviewStatus.approved
+      : ProductReviewStatus.rejected;
+    p.isActive = decision === 'approve';
     return toProductDto(await repo.save(p));
   }
 

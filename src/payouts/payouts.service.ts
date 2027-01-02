@@ -1,6 +1,7 @@
 import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { UserRole } from '../common/enums';
 import { SellerApplication, User } from '../entities';
@@ -29,6 +30,8 @@ export interface Balance {
 }
 
 const rupiah = (n: number) => 'Rp ' + n.toLocaleString('id-ID');
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Saldo penjual dihitung langsung dari pesanan berstatus `selesai` dikurangi pencairan,
@@ -170,14 +173,45 @@ export class PayoutsService {
     );
   }
 
-  /** Mencatat transfer yang SUDAH dilakukan admin. Dikunci per penjual supaya tidak tercatat dua kali. */
-  async createPayout(admin: User, dto: { sellerId: string; amount: number; reference?: string; note?: string }) {
-    return this.ds.transaction(async (m) => {
+  /** Mencatat pencairan admin. Referensi Iris disimpan sebelum memanggil layanan eksternal. */
+  async createPayout(
+    admin: User,
+    dto: { sellerId: string; idempotencyKey: string; amount: number; reference?: string; note?: string },
+  ) {
+    const reservation = await this.ds.transaction(async (m) => {
       await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [dto.sellerId]);
       const seller = await m.findOne(User, { where: { id: dto.sellerId } });
       if (!seller || seller.role !== UserRole.penjual) throw new NotFoundException('Penjual tidak ditemukan');
+
+      const prior = await m.findOne(Payout, {
+        where: { sellerId: seller.id, idempotencyKey: dto.idempotencyKey },
+      });
+      if (prior) {
+        return { payout: prior, seller, bank: null, automatic: false, existing: true };
+      }
+
+      const pending = await m.findOne(Payout, {
+        where: { sellerId: seller.id, provider: 'midtrans-iris', status: 'pending' },
+        order: { createdAt: 'DESC' },
+      });
+      if (pending) {
+        if (pending.amount !== dto.amount) {
+          throw new ConflictException(
+            `Pencairan ${pending.reference} belum terkonfirmasi. Periksa status di Midtrans Iris sebelum membuat pencairan lain.`,
+          );
+        }
+        return { payout: pending, seller, bank: null, automatic: false, existing: true };
+      }
+
       const bank = await m.findOne(SellerBankAccount, { where: { userId: seller.id } });
       if (!bank) throw new ConflictException('Penjual belum mengisi rekening bank');
+
+      const automatic =
+        this.configService.get('PAYOUT_PROVIDER') === 'midtrans' &&
+        !!this.configService.get<string>('IRIS_API_KEY')?.trim();
+      if (automatic && !this.irisBankCode(bank.bankName)) {
+        throw new BadRequestException(`Bank "${bank.bankName}" belum didukung untuk pencairan otomatis`);
+      }
 
       const b = await this.balanceOf(seller.id, m);
       const { minAmount } = this.config;
@@ -189,6 +223,7 @@ export class PayoutsService {
       }
       const payoutData: {
         sellerId: string;
+        idempotencyKey: string;
         amount: number;
         bankName: string;
         accountNumber: string;
@@ -201,37 +236,75 @@ export class PayoutsService {
         raw: unknown;
       } = {
         sellerId: seller.id,
+        idempotencyKey: dto.idempotencyKey,
         amount: dto.amount,
         bankName: bank.bankName,
         accountNumber: bank.accountNumber,
         accountName: bank.accountName,
-        reference: dto.reference || null,
+        reference: automatic
+          ? `ecohome-${seller.id.slice(0, 8)}-${randomUUID()}`
+          : dto.reference || null,
         note: dto.note || null,
         paidBy: admin.email,
-        status: 'manual',
-        provider: 'manual',
-        raw: null,
+        status: automatic ? 'pending' : 'manual',
+        provider: automatic ? 'midtrans-iris' : 'manual',
+        raw: automatic ? { state: 'reserved' } : null,
       };
 
-      if (this.configService.get('PAYOUT_PROVIDER') === 'midtrans' && this.configService.get('IRIS_API_KEY')) {
-        const disbursement = await this.disburseViaIris(seller, bank, dto.amount, dto.note);
-        payoutData.status = disbursement.status;
-        payoutData.provider = 'midtrans-iris';
-        payoutData.raw = disbursement.raw;
-      }
-
       const payout = await m.save(Payout, payoutData);
+      return { payout, seller, bank, automatic, existing: false };
+    });
+
+    if (reservation.existing) return reservation.payout;
+    if (!reservation.automatic) {
       await this.notifications.create({
-        userId: seller.id,
+        userId: reservation.seller.id,
         type: 'payout',
-        title: 'Pencairan diproses',
-        body: payoutData.status === 'manual'
-          ? `Pencairan ${rupiah(dto.amount)} dicatat oleh admin.`
-          : `Pencairan ${rupiah(dto.amount)} dikirim melalui Midtrans Iris.`,
+        title: 'Pencairan dicatat',
+        body: `Pencairan ${rupiah(dto.amount)} dicatat oleh admin.`,
         link: '/seller/balance',
       });
-      return payout;
+      return reservation.payout;
+    }
+
+    let disbursement: { status: string; raw: Record<string, unknown> };
+    try {
+      disbursement = await this.disburseViaIris(
+        reservation.seller,
+        reservation.bank!,
+        dto.amount,
+        dto.note,
+        reservation.payout.reference!,
+      );
+    } catch (error) {
+      this.log.warn(
+        `Status pencairan ${reservation.payout.reference} belum terkonfirmasi: ${(error as Error).message}`,
+      );
+      await this.ds.getRepository(Payout).update(reservation.payout.id, {
+        raw: { state: 'unconfirmed', error: (error as Error).message },
+      });
+      await this.notifications.create({
+        userId: reservation.seller.id,
+        type: 'payout',
+        title: 'Pencairan perlu dikonfirmasi',
+        body: `Status pencairan ${rupiah(dto.amount)} belum pasti. Admin akan mencocokkan referensi Iris sebelum mencoba lagi.`,
+        link: '/seller/balance',
+      });
+      return this.ds.getRepository(Payout).findOneByOrFail({ id: reservation.payout.id });
+    }
+
+    await this.ds.getRepository(Payout).update(reservation.payout.id, {
+      status: disbursement.status,
+      raw: disbursement.raw,
     });
+    await this.notifications.create({
+      userId: reservation.seller.id,
+      type: 'payout',
+      title: 'Pencairan diproses',
+      body: `Pencairan ${rupiah(dto.amount)} dikirim melalui Midtrans Iris.`,
+      link: '/seller/balance',
+    });
+    return this.ds.getRepository(Payout).findOneByOrFail({ id: reservation.payout.id });
   }
 
   private async disburseViaIris(
@@ -239,14 +312,15 @@ export class PayoutsService {
     bank: SellerBankAccount,
     amount: number,
     note?: string,
-  ): Promise<{ status: string; raw: unknown }> {
+    payoutRef?: string,
+  ): Promise<{ status: string; raw: Record<string, unknown> }> {
     const bankCode = this.irisBankCode(bank.bankName);
     if (!bankCode) throw new BadRequestException(`Bank "${bank.bankName}" belum didukung untuk pencairan otomatis`);
 
     const key = this.configService.get<string>('IRIS_API_KEY')!.trim();
     const prod = this.configService.get('MIDTRANS_IS_PRODUCTION') === 'true';
     const base = prod ? 'https://app.midtrans.com/iris/api/v2.1' : 'https://app.sandbox.midtrans.com/iris/api/v2.1';
-    const payoutRef = `ecohome-${seller.id.slice(0, 8)}-${Date.now()}`;
+    if (!payoutRef) throw new BadRequestException('Referensi pencairan belum tersedia');
     try {
       const res = await fetch(`${base}/payouts`, {
         method: 'POST',
@@ -268,7 +342,9 @@ export class PayoutsService {
           }],
         }),
       });
-      const raw = await res.json().catch(() => ({}));
+      const body: unknown = await res.json().catch(() => ({}));
+      if (!isRecord(body)) throw new Error('Respons Midtrans Iris tidak valid');
+      const raw = body;
       if (!res.ok) throw new Error(JSON.stringify(raw));
       return { status: 'processing', raw };
     } catch (err) {

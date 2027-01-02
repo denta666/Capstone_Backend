@@ -46,13 +46,27 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
       confirmLabel: 'Proses pencairan',
     });
     if (!r.ok) return;
+    const storageKey = `ecohome:payout:${it.sellerId}:${it.available}`;
+    const idempotencyKey =
+      sessionStorage.getItem(storageKey) ?? crypto.randomUUID();
+    sessionStorage.setItem(storageKey, idempotencyKey);
     try {
-      await api('POST', '/admin/payouts', {
+      const payout = await api<Pick<PayoutHistoryItem, 'status' | 'reference'>>(
+        'POST',
+        '/admin/payouts',
+        {
         sellerId: it.sellerId,
+        idempotencyKey,
         amount: it.available,
         reference: r.value || undefined,
-      });
-      toast('Pencairan diproses/dicatat.');
+        },
+      );
+      if (payout.status !== 'pending') sessionStorage.removeItem(storageKey);
+      toast(
+        payout.status === 'pending'
+          ? `Status belum terkonfirmasi. Periksa referensi ${payout.reference} di Midtrans Iris sebelum melakukan tindakan lain.`
+          : 'Pencairan diproses/dicatat.',
+      );
       await load();
     } catch (err) {
       toast((err as Error).message);
@@ -73,8 +87,9 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
         Komisi {c.commissionPercent}% · saldo cair {c.holdDays} hari setelah
         pesanan Selesai (khusus pembayaran online / non-COD) · minimum{' '}
         {formatRupiah(c.minAmount)}. Pencairan otomatis memakai Midtrans Iris
-        saat PAYOUT_PROVIDER=midtrans; bila gagal atau belum dikonfigurasi,
-        pencairan tetap dicatat melalui alur manual.
+        saat PAYOUT_PROVIDER=midtrans. Jika status belum terkonfirmasi, saldo
+        tetap ditahan; cocokkan referensi Iris sebelum melakukan tindakan lain.
+        Tanpa konfigurasi otomatis, pencairan dicatat melalui alur manual.
       </p>
 
       {due.items.length ? (
@@ -157,7 +172,13 @@ export function PayoutsPage({ confirm, toast }: PayoutsPageProps) {
                   <td>{p.reference || '-'}</td>
                   <td>
                     {p.provider === 'midtrans-iris'
-                      ? `Iris · ${p.status === 'processing' ? 'diproses' : p.status}`
+                      ? `Iris · ${
+                          p.status === 'processing'
+                            ? 'diproses'
+                            : p.status === 'pending'
+                              ? 'perlu konfirmasi'
+                              : p.status
+                        }`
                       : 'Manual'}
                   </td>
                   <td>{p.paidBy || '-'}</td>

@@ -46,7 +46,8 @@ services:
     build: ./model_api
     restart: unless-stopped
     environment:
-      THRESHOLD: "0.5"
+      THRESHOLD: "${MODEL_THRESHOLD:-0.5}"
+      REVIEW_MARGIN: "${MODEL_REVIEW_MARGIN:-0.05}"
       CORS_ORIGINS: ""
 
 volumes:
